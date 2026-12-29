@@ -664,30 +664,41 @@ function handleControl(action, msg){
 }
 
 // ---------- 均衡器（Web Audio，10 段 peaking） ----------
-let audioCtx=null, eqFilters=[];
+let audioCtx=null, eqFilters=[], pendingEQ=[];
 function initEQ(){
-  if(audioCtx) return;
+  if(eqFilters.length) return true;
   try{
-    audioCtx=new (window.AudioContext||window.webkitAudioContext)();
-    const src=audioCtx.createMediaElementSource(player);
+    const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+    if(!AudioContextClass) return false;
+    if(!audioCtx) audioCtx=new AudioContextClass();
+    // 确认上下文能出声后才接管播放器。
+    if(audioCtx.state!=='running') return false;
     const freqs=[60,170,310,600,1000,3000,6000,12000,14000,16000];
-    let prev=src;
-    freqs.forEach(f=>{
+    const filters=freqs.map(f=>{
       const flt=audioCtx.createBiquadFilter();
       flt.type='peaking'; flt.frequency.value=f; flt.Q.value=1.1; flt.gain.value=0;
-      prev.connect(flt); prev=flt; eqFilters.push(flt);
+      return flt;
     });
-    prev.connect(audioCtx.destination);
-  }catch(e){ console.error('EQ init failed', e); }
+    filters.forEach((filter,i)=>filter.connect(filters[i+1]||audioCtx.destination));
+    audioCtx.createMediaElementSource(player).connect(filters[0]);
+    eqFilters=filters;
+    return true;
+  }catch(e){ console.error('EQ init failed', e); return false; }
 }
 function applyEQ(gains){
-  initEQ();
-  if(!eqFilters.length) return;
-  (gains||[]).forEach((g,i)=>{ if(eqFilters[i]) eqFilters[i].gain.value = parseFloat(g)||0; });
+  pendingEQ=Array.isArray(gains)?gains.map(v=>Number.isFinite(Number(v))?Number(v):0):[];
+  if(!eqFilters.length && !pendingEQ.some(gain=>gain!==0)) return;
+  if(!initEQ()) return;
+  eqFilters.forEach((filter,i)=>{ filter.gain.value=pendingEQ[i]||0; });
 }
-// 浏览器自动播放策略：用户手势链外启动的播放需显式 resume；顺带恢复氛围音效上下文
+function resumeEQ(){
+  if(audioCtx && audioCtx.state==='suspended'){
+    audioCtx.resume().then(()=>applyEQ(pendingEQ)).catch(()=>{});
+  }
+}
+['click','keydown','touchend'].forEach(ev=>window.addEventListener(ev,resumeEQ));
 player.addEventListener('play', ()=>{
-  if(audioCtx && audioCtx.state==='suspended') audioCtx.resume().catch(()=>{});
+  resumeEQ();
   ensureAudio();
   sendState();
 });

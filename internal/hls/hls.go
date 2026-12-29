@@ -473,6 +473,9 @@ func lastLine(s string) string {
 
 // ---------- 轨道构建 ----------
 
+// 对齐 H.264 4:2:0 编码尺寸，保留原始画面，只在边缘补齐奇数像素。
+const evenFrameDimensions = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+
 func (h *HLS) buildVideoRendition(src, dir, songTag string, songID int64) error {
 	common := []string{"-loglevel", "error", "-y", "-i", src, "-map", "0:v:0", "-an"}
 	out := hlsOutArgs(filepath.Join(dir, "video_%04d.ts"), filepath.Join(dir, "video.m3u8"))
@@ -521,7 +524,7 @@ func (h *HLS) buildVideoRendition(src, dir, songTag string, songID int64) error 
 		t2 := time.Now()
 		args = append(append([]string{}, common...), []string{
 			"-vaapi_device", h.VAAPIDevice,
-			"-vf", "format=nv12,hwupload",
+			"-vf", evenFrameDimensions + ",format=nv12,hwupload",
 			"-c:v", "h264_vaapi", "-g", "48",
 			"-b:v", "4000k", "-maxrate", "6000k", "-bufsize", "9000k",
 		}...)
@@ -539,6 +542,7 @@ func (h *HLS) buildVideoRendition(src, dir, songTag string, songID int64) error 
 	if h.detectNVENC() {
 		tN := time.Now()
 		args := append(append([]string{}, common...), []string{
+			"-vf", evenFrameDimensions,
 			"-c:v", "h264_nvenc", "-preset", "p4", "-g", "48",
 			"-b:v", "6000k", "-maxrate", "8000k", "-bufsize", "12000k",
 			"-pix_fmt", "yuv420p",
@@ -556,6 +560,7 @@ func (h *HLS) buildVideoRendition(src, dir, songTag string, songID int64) error 
 	// 码率避免安卓端解码/局域网传输压力过大导致起播卡顿）
 	t3 := time.Now()
 	args := append(append([]string{}, common...), []string{
+		"-vf", evenFrameDimensions,
 		"-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
 		"-b:v", "4000k", "-maxrate", "6000k", "-bufsize", "9000k",
 		"-g", "48", "-sc_threshold", "0", "-pix_fmt", "yuv420p",
