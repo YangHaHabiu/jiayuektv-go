@@ -13,7 +13,7 @@
 
 ## 快速开始
 
-使用已经打包好的 `build/` 可以直接运行。在另一台电脑上使用时，复制整个目录，保持启动脚本、服务端文件和 `web/` 在同一层。仅克隆 Git 仓库时，需要先[从源码编译](#从源码编译)或按 [Docker 部署](#docker-部署)运行。
+便携包的 `build/` 目录包含启动脚本、服务端和网页资源。在另一台电脑上使用时，复制整个目录，保持启动脚本、服务端文件和 `web/` 在同一层。仅克隆 Git 仓库时，需要先[从源码编译](#从源码编译)或按 [Docker 部署](#docker-部署)运行。
 
 ### 1. 准备播放器组件和曲库
 
@@ -73,7 +73,7 @@ docker compose -f compose.local.yaml logs -f jiayue-ktv
 本机打开 [http://localhost:8086/admin/](http://localhost:8086/admin/)，按上面的步骤设置密码、启用曲库并扫描。从电视、手机和平板访问时，把 `localhost` 换成服务器的局域网 IP。端口被占用时，修改 `8086:8080` 左侧的宿主机端口。
 
 - **已有部署**：沿用现有 Compose 项目及数据、曲库挂载路径，更新镜像后重建服务。备份和迁移时复制整个 `data/`。
-- **CPU 架构**：主 Dockerfile 可从源码构建 Linux amd64 和 arm64。飞牛和 ARM 设备使用同一份示例。设备说明见[飞牛](README-fnos.md)和 [ARM](README-arm.md)。
+- **CPU 架构**：主 Dockerfile 可从源码构建 Linux amd64 和 arm64。飞牛和 ARM 设备使用同一份示例。
 - **硬件转码**：Linux 宿主机有可用的 VAAPI 渲染节点时，可以给服务加 `devices:`，并映射 `/dev/dri:/dev/dri`。基础示例走软件转码。
 - **设备套件**：飞牛 FPK、群晖 SPK、威联通 QPKG 等安装包可在[上游 Releases](https://github.com/chuanwen168/jiayuektv-go/releases)查看。群晖和威联通套件的真机兼容性沿用上游的测试范围。
 
@@ -84,8 +84,6 @@ docker build -f Dockerfile.single --build-arg SERVER_BINARY=build/ktv-server-lin
 ```
 
 ## 从源码编译
-
-编译后把对应的服务端文件、项目的 `web/` 目录和两个启动脚本一起放到 `build/`，即可按[快速开始](#快速开始)运行。
 
 | 平台 | 本地构建文件 | Go 目标 |
 | --- | --- | --- |
@@ -101,6 +99,23 @@ docker build -f Dockerfile.single --build-arg SERVER_BINARY=build/ktv-server-lin
 mkdir -p build
 CGO_ENABLED=0 GOOS=linux GOARCH=amd64 \
   go build -trimpath -ldflags="-s -w" -o build/ktv-server-linux-amd64 .
+```
+
+编译完成后，可以在项目根目录直接运行服务端。以下示例使用仓库里的 `web/`，把数据和 MV 分别放在根目录的 `data/` 和 `mv/`。启动后打开[管理后台](http://localhost:8086/admin/)，按[快速开始](#快速开始)设置密码和扫描曲库。
+
+Windows 在 PowerShell 中运行。
+
+```powershell
+$env:PORT = '8086'
+$env:DATA_DIR = Join-Path $PWD 'data'
+$env:MV_DIR = Join-Path $PWD 'mv'
+.\build\ktv-server.exe
+```
+
+Linux 以 x86 64 位版本为例。其他架构使用表中对应的文件名。
+
+```sh
+PORT=8086 DATA_DIR="$PWD/data" MV_DIR="$PWD/mv" ./build/ktv-server-linux-amd64
 ```
 
 ## 目录配置与多房间
