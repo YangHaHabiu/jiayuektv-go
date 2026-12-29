@@ -1,13 +1,17 @@
 package com.chuanwen.jiayuektv;
 
 import android.app.AlertDialog;
+import android.app.Dialog;
 import android.content.SharedPreferences;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.media.MediaPlayer;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.InputFilter;
+import android.text.InputType;
 import android.text.Spannable;
 import android.text.SpannableStringBuilder;
 import android.text.style.ForegroundColorSpan;
@@ -15,6 +19,7 @@ import android.util.Log;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
@@ -1226,315 +1231,176 @@ public class MainActivity extends AppCompatActivity {
 
     // ---------- 设置 ----------
 
-    /** 设置页：服务器地址 + 播放模式(HLS 默认) + 播完随机播放 + 切歌默认请求。
-     *  直连模式固定 VLC 内核，HLS 固定 Media3。 */
     private void showSettingsDialog() {
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
-        String cur = sp.getString(KEY_SERVER, "");
+        Dialog dialog = new Dialog(this, android.R.style.Theme_Material_NoActionBar_Fullscreen);
+        LinearLayout layout = new LinearLayout(this);
+        layout.setBackgroundColor(0xFF191C20);
+        layout.setPadding(dp(24), dp(20), dp(24), dp(20));
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int pad = dp(24);
-        root.setPadding(pad, pad / 2, pad, 0);
-        ScrollView sv = new ScrollView(this);
-        sv.setFillViewport(true);
-        sv.setFocusable(false); // TV 遥控：ScrollView 不抢焦点，方向键直接进入内部控件（否则焦点会跳到对话框按钮、跳过单选组）
-        sv.addView(root);
+        LinearLayout navigation = new LinearLayout(this);
+        navigation.setOrientation(LinearLayout.VERTICAL);
+        navigation.addView(settingsText("设置", 28, Color.WHITE));
+        int sidebar = Math.min(240, getResources().getConfiguration().screenWidthDp / 4);
+        ScrollView menu = new ScrollView(this);
+        menu.setFocusable(false);
+        menu.addView(navigation);
+        layout.addView(menu, new LinearLayout.LayoutParams(dp(sidebar), -1));
 
-        // 服务器地址
-        TextView t1 = new TextView(this);
-        t1.setText("服务器地址");
-        t1.setTextColor(Color.WHITE);
-        EditText et = new EditText(this);
-        et.setHint("局域网 IP:端口或 https:// 域名");
-        et.setHintTextColor(0xFF8A8AA3);
-        et.setTextColor(Color.WHITE);
-        et.setText(cur);
-        root.addView(t1);
-        root.addView(et);
+        FrameLayout panels = new FrameLayout(this);
+        panels.setBackgroundColor(0xFF282D32);
+        LinearLayout.LayoutParams panelParams = new LinearLayout.LayoutParams(0, -1, 1);
+        panelParams.leftMargin = dp(20);
+        layout.addView(panels, panelParams);
 
-        EditText etPassword = new EditText(this);
-        etPassword.setHint("服务器访问密码（启用时填写）");
-        etPassword.setTextColor(Color.WHITE);
-        etPassword.setHintTextColor(0xFF8A8AA3);
-        etPassword.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
-        etPassword.setSingleLine(true);
-        etPassword.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(256)});
-        root.addView(etPassword);
-        TextView accessStatus = new TextView(this);
-        accessStatus.setTextColor(0xFFFFB5AF);
-        accessStatus.setVisibility(View.GONE);
-        root.addView(accessStatus);
+        LinearLayout connection = settingsPanel("服务端与连接");
+        String current = sp.getString(KEY_SERVER, "");
+        int fieldWidth = dp(Math.max(160, Math.min(470,
+                getResources().getConfiguration().screenWidthDp - sidebar - 116)));
+        EditText address = settingsInput(connection, "服务器地址", "例如 192.168.1.100:8086", fieldWidth,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
+        address.setText(current.startsWith("http://") ? current.substring(7) : current);
+        EditText password = settingsInput(connection, "服务器访问密码", "服务端启用验证时填写", fieldWidth,
+                InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        password.setFilters(new InputFilter[]{new InputFilter.LengthFilter(256)});
 
-        // 扫描服务端（端口默认 8086）
-        LinearLayout scanRow = new LinearLayout(this);
-        scanRow.setGravity(Gravity.CENTER_VERTICAL);
-        scanRow.setOrientation(LinearLayout.HORIZONTAL);
-        EditText etPort = new EditText(this);
-        etPort.setHint("端口");
-        etPort.setHintTextColor(0xFF8A8AA3);
-        etPort.setTextColor(Color.WHITE);
-        etPort.setText("8086");
-        etPort.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
-        etPort.setLayoutParams(new LinearLayout.LayoutParams(dp(90), LinearLayout.LayoutParams.WRAP_CONTENT));
-        Button btnScan = new Button(this);
-        btnScan.setText("扫描服务端");
-        btnScan.setAllCaps(false);
-        btnScan.setTextColor(Color.WHITE);
-        btnScan.setBackgroundResource(R.drawable.focus_bg); // 遥控聚焦高亮（青边深底）
-        btnScan.setFocusable(true);
-        scanRow.addView(etPort);
-        scanRow.addView(btnScan);
-        root.addView(scanRow);
-        final String[] scanning = {null};
-        btnScan.setOnClickListener(v -> {
-            if (scanning[0] != null) return;
-            int port;
+        LinearLayout actions = new LinearLayout(this);
+        actions.setPadding(0, dp(18), 0, dp(10));
+        Button scan = settingsButton("扫描服务器");
+        Button connect = settingsButton("连接");
+        actions.addView(scan);
+        actions.addView(connect);
+        connection.addView(actions);
+        TextView status = settingsText(current.isEmpty() ? "未连接" : "当前服务器 " + current, 16, 0xFFB4BCC5);
+        status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        connection.addView(status);
+        TextView help = settingsText("可扫描局域网服务器，或输入 IP:端口、完整的 HTTPS 地址后连接。", 14, 0xFFADB5BE);
+        help.setPadding(0, dp(12), 0, 0);
+        connection.addView(help);
+
+        LinearLayout video = settingsPanel("视频与显示");
+        SwitchCompat fill = new SwitchCompat(this);
+        fill.setId(View.generateViewId());
+        fill.setText("播放画面撑满屏幕");
+        fill.setTextColor(Color.WHITE);
+        fill.setChecked(sp.getBoolean(KEY_FILL_SCREEN, false));
+        fill.setBackgroundResource(R.drawable.focus_bg);
+        video.addView(fill, new LinearLayout.LayoutParams(-1, dp(48)));
+        RadioGroup mode = settingsOptions(video, "播放模式", new String[]{"HLS", "直连"},
+                "hls".equals(playMode()) ? 0 : 1);
+        TextView hint = settingsText("直连播放失败或不受支持时会自动切换 HLS", 14, 0xFFADB5BE);
+        video.addView(hint);
+
+        final int[] idleMinutes = {0, 15, 30, 60};
+        int idleIndex = 2;
+        int savedIdle = sp.getInt(KEY_RANDOM_IDLE_MIN, RANDOM_IDLE_DEFAULT_MIN);
+        for (int i = 0; i < idleMinutes.length; i++) {
+            if (idleMinutes[i] == savedIdle) idleIndex = i;
+        }
+        RadioGroup idle = settingsOptions(video, "随机空闲自动停止",
+                new String[]{"关闭", "15分钟", "30分钟", "60分钟"}, idleIndex);
+
+        LinearLayout audio = settingsPanel("音频设置");
+        String voiceDefault = sp.getString(KEY_VOICE_DEFAULT, "last");
+        RadioGroup voice = settingsOptions(audio, "切歌默认请求", new String[]{"伴唱", "原唱", "上次"},
+                "accompaniment".equals(voiceDefault) ? 0 : "original".equals(voiceDefault) ? 1 : 2);
+        final String[] voiceValues = {"accompaniment", "original", "last"};
+        Runnable saveOptions = () -> {
+            String newMode = settingsOptionIndex(mode) == 0 ? "hls" : "direct";
+            sp.edit()
+                    .putString(KEY_VOICE_DEFAULT, voiceValues[settingsOptionIndex(voice)])
+                    .putString(KEY_PLAY_MODE, newMode)
+                    .putBoolean(KEY_FILL_SCREEN, fill.isChecked())
+                    .putInt(KEY_RANDOM_IDLE_MIN, idleMinutes[settingsOptionIndex(idle)])
+                    .putInt(KEY_CFG_VER, CFG_VER_CURRENT)
+                    .apply();
+        };
+        View.OnClickListener savePlayback = v -> {
+            String previousMode = playMode();
+            saveOptions.run();
+            applyFillScreen();
+            if (!previousMode.equals(playMode()) && !Api.base().isEmpty()) restartPlayback();
+            dialog.dismiss();
+        };
+        Button saveVideo = settingsButton("保存");
+        saveVideo.setOnClickListener(savePlayback);
+        video.addView(saveVideo, new LinearLayout.LayoutParams(-2, -2));
+        Button saveAudio = settingsButton("保存");
+        saveAudio.setOnClickListener(savePlayback);
+        audio.addView(saveAudio, new LinearLayout.LayoutParams(-2, -2));
+
+        scan.setOnClickListener(v -> {
+            int port = 8086;
             try {
-                port = Integer.parseInt(etPort.getText().toString().trim());
-            } catch (Exception ex) {
-                port = 8086;
+                int enteredPort = new java.net.URI(serverAddress(address.getText().toString().trim())).getPort();
+                if (enteredPort > 0) port = enteredPort;
+            } catch (java.net.URISyntaxException ignored) {
             }
-            scanning[0] = "1";
-            btnScan.setText("扫描中…");
+            scan.setEnabled(false);
+            connect.setEnabled(false);
+            status.setText("正在扫描局域网…");
             scanServers(port, results -> {
-                scanning[0] = null;
-                btnScan.setText("扫描服务端");
+                if (!dialog.isShowing()) return;
+                scan.setEnabled(true);
+                connect.setEnabled(true);
                 if (results.isEmpty()) {
-                    Toast.makeText(this, "未发现可用的服务端", Toast.LENGTH_SHORT).show();
+                    status.setText("未发现可用的服务器");
                     return;
                 }
-                String[] arr = results.toArray(new String[0]);
+                status.setText("请选择服务器");
+                String[] servers = results.toArray(new String[0]);
                 new AlertDialog.Builder(this)
-                        .setTitle("发现服务端")
-                        .setItems(arr, (d, w) -> et.setText(arr[w].replace("http://", "")))
+                        .setTitle("发现服务器")
+                        .setItems(servers, (choice, selected) -> {
+                            String selectedServer = servers[selected];
+                            if (selectedServer.startsWith("http://")) selectedServer = selectedServer.substring(7);
+                            address.setText(selectedServer);
+                            password.setText("");
+                            password.requestFocus();
+                            status.setText("已选择服务器");
+                        })
                         .setNegativeButton("取消", null)
                         .show();
             });
         });
-
-        // 播放画面撑满屏幕（HLS/Media3 内核）
-        LinearLayout rowFill = new LinearLayout(this);
-        rowFill.setGravity(Gravity.CENTER_VERTICAL);
-        rowFill.setOrientation(LinearLayout.HORIZONTAL);
-        rowFill.setClickable(true);
-        rowFill.setFocusable(true);
-        rowFill.setPadding(0, dp(6), 0, dp(6));
-        TextView tFill = new TextView(this);
-        tFill.setText("播放画面撑满屏幕");
-        tFill.setTextColor(Color.WHITE);
-        LinearLayout.LayoutParams lpFill = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        tFill.setLayoutParams(lpFill);
-        SwitchCompat swFill = new SwitchCompat(this);
-        swFill.setClickable(true);
-        swFill.setFocusable(true);
-        // 开关配色：选中亮青轨道/白拇指，未选浅紫灰轨道/浅白拇指（深蓝紫背景上清晰可见）
-        int[][] swStates = new int[][]{new int[]{android.R.attr.state_checked}, new int[]{}};
-        swFill.setTrackTintList(new android.content.res.ColorStateList(swStates,
-                new int[]{0xFF2FC7EF, 0xFF4A4F73}));
-        swFill.setThumbTintList(new android.content.res.ColorStateList(swStates,
-                new int[]{0xFFFFFFFF, 0xFFC6CAE4}));
-        rowFill.addView(tFill);
-        rowFill.addView(swFill);
-        root.addView(rowFill);
-        rowFill.setBackgroundResource(R.drawable.focus_bg); // 行聚焦高亮（遥控操作开关时可见）
-        rowFill.setOnClickListener(v -> swFill.toggle());
-        swFill.setChecked(sp.getBoolean(KEY_FILL_SCREEN, false));
-
-        // 切歌默认请求：伴唱 / 原唱 / 上次
-        TextView t3 = new TextView(this);
-        t3.setText("切歌默认请求");
-        t3.setTextColor(Color.WHITE);
-        t3.setPadding(0, dp(10), 0, 0);
-        root.addView(t3);
-        RadioGroup rg = new RadioGroup(this);
-        rg.setOrientation(RadioGroup.HORIZONTAL);
-        RadioButton rbAcc = new RadioButton(this);
-        rbAcc.setText("伴唱");
-        rbAcc.setTextColor(Color.WHITE);
-        rbAcc.setButtonDrawable(R.drawable.radio_btn);
-        RadioButton rbOrig = new RadioButton(this);
-        rbOrig.setText("原唱");
-        rbOrig.setTextColor(Color.WHITE);
-        rbOrig.setButtonDrawable(R.drawable.radio_btn);
-        RadioButton rbLast = new RadioButton(this);
-        rbLast.setText("上次");
-        rbLast.setTextColor(Color.WHITE);
-        rbLast.setButtonDrawable(R.drawable.radio_btn);
-        rbAcc.setPadding(dp(8), 0, dp(8), 0);
-        rbOrig.setPadding(dp(8), 0, dp(8), 0);
-        rbLast.setPadding(dp(8), 0, 0, 0);
-        rg.addView(rbAcc);
-        rg.addView(rbOrig);
-        rg.addView(rbLast);
-        root.addView(rg);
-        String vdef = sp.getString(KEY_VOICE_DEFAULT, "last");
-        if ("original".equals(vdef)) rbOrig.setChecked(true);
-        else if ("accompaniment".equals(vdef)) rbAcc.setChecked(true);
-        else rbLast.setChecked(true);
-
-        // 播放模式：HLS（默认）/ 直连
-        TextView tMode = new TextView(this);
-        tMode.setText("播放模式");
-        tMode.setTextColor(Color.WHITE);
-        tMode.setPadding(0, dp(10), 0, 0);
-        root.addView(tMode);
-        RadioGroup rgMode = new RadioGroup(this);
-        rgMode.setOrientation(RadioGroup.HORIZONTAL);
-        RadioButton rbHls = new RadioButton(this);
-        rbHls.setText("HLS");
-        rbHls.setTextColor(Color.WHITE);
-        rbHls.setButtonDrawable(R.drawable.radio_btn);
-        RadioButton rbDirect = new RadioButton(this);
-        rbDirect.setText("直连");
-        rbDirect.setTextColor(Color.WHITE);
-        rbDirect.setButtonDrawable(R.drawable.radio_btn);
-        rbHls.setPadding(dp(8), 0, dp(8), 0);
-        rgMode.addView(rbHls);
-        rgMode.addView(rbDirect);
-        root.addView(rgMode);
-        String pm = sp.getString(KEY_PLAY_MODE, "hls");
-        if ("hls".equals(pm)) rbHls.setChecked(true);
-        else rbDirect.setChecked(true);
-
-        // 单选状态样式：选中=亮青底+白字；焦点未选=白色高亮框+白字（遥控光标）；普通未选=透明+浅紫灰字
-        android.widget.RadioGroup.OnCheckedChangeListener paint = (g, id) -> {
-            for (int i = 0; i < g.getChildCount(); i++) {
-                RadioButton r = (RadioButton) g.getChildAt(i);
-                r.setBackgroundResource(r.isChecked() ? R.drawable.bg_checked_option
-                        : (r.hasFocus() ? R.drawable.bg_option_focused : 0));
-                r.setTextColor(r.isChecked() ? 0xFFFFFFFF
-                        : (r.hasFocus() ? 0xFFFFFFFF : 0xFFB9BEDD));
-            }
-        };
-        rg.setOnCheckedChangeListener(paint);
-        rgMode.setOnCheckedChangeListener(paint);
-        paint.onCheckedChanged(rg, rg.getCheckedRadioButtonId());
-        paint.onCheckedChanged(rgMode, rgMode.getCheckedRadioButtonId());
-
-        // 随机空闲自动停止（0=关闭，默认30分钟）
-        TextView tIdle = new TextView(this);
-        tIdle.setText("随机空闲自动停止");
-        tIdle.setTextColor(Color.WHITE);
-        tIdle.setPadding(0, dp(10), 0, 0);
-        root.addView(tIdle);
-        RadioGroup rgIdle = new RadioGroup(this);
-        rgIdle.setOrientation(RadioGroup.HORIZONTAL);
-        final int[] idleOptions = {0, 15, 30, 60};
-        final String[] idleLabels = {"关闭", "15分钟", "30分钟", "60分钟"};
-        final RadioButton[] idleRbs = new RadioButton[idleOptions.length];
-        for (int i = 0; i < idleOptions.length; i++) {
-            RadioButton rb = new RadioButton(this);
-            rb.setText(idleLabels[i]);
-            rb.setTextColor(Color.WHITE);
-            rb.setButtonDrawable(R.drawable.radio_btn);
-            rb.setPadding(dp(8), 0, dp(8), 0);
-            rgIdle.addView(rb);
-            idleRbs[i] = rb;
-        }
-        root.addView(rgIdle);
-        int curIdle = sp.getInt(KEY_RANDOM_IDLE_MIN, RANDOM_IDLE_DEFAULT_MIN);
-        int idleIdx = 2; // 默认 30 分钟
-        for (int i = 0; i < idleOptions.length; i++) {
-            if (idleOptions[i] == curIdle) idleIdx = i;
-        }
-        idleRbs[idleIdx].setChecked(true);
-        rgIdle.setOnCheckedChangeListener(paint);
-        paint.onCheckedChanged(rgIdle, rgIdle.getCheckedRadioButtonId());
-
-        // 单选焦点反馈：遥控光标移动时白色高亮框跟随（TV 遥控操作，光标可见）
-        android.view.View.OnFocusChangeListener focusPaint = (v, has) -> {
-            RadioButton r = (RadioButton) v;
-            paint.onCheckedChanged((android.widget.RadioGroup) r.getParent(), r.getId());
-        };
-        for (android.widget.RadioGroup g : new android.widget.RadioGroup[]{rg, rgMode, rgIdle}) {
-            for (int i = 0; i < g.getChildCount(); i++) {
-                g.getChildAt(i).setFocusable(true);
-                g.getChildAt(i).setOnFocusChangeListener(focusPaint);
-            }
-        }
-
-        // 直连回退提示
-        TextView tNote = new TextView(this);
-        tNote.setText("直连播放失败或不受支持时会自动切换 HLS");
-        tNote.setPadding(0, dp(8), 0, 0);
-        tNote.setTextSize(12);
-        tNote.setTextColor(0xFF8A8AA3);
-        root.addView(tNote);
-
-        // 输入框聚焦高亮：深色背景上清晰显示光标/焦点位置（TV 遥控操作）
-        android.graphics.drawable.GradientDrawable etFocus = new android.graphics.drawable.GradientDrawable();
-        etFocus.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        etFocus.setColor(0xFF2A2A3C);
-        etFocus.setCornerRadius(dp(8));
-        etFocus.setStroke(dp(2), 0xFF36D9F7);
-        android.graphics.drawable.GradientDrawable etNorm = new android.graphics.drawable.GradientDrawable();
-        etNorm.setShape(android.graphics.drawable.GradientDrawable.RECTANGLE);
-        etNorm.setColor(0xFF23232F);
-        etNorm.setCornerRadius(dp(8));
-        etNorm.setStroke(dp(1), 0xFF55556A);
-        android.graphics.drawable.StateListDrawable etBg = new android.graphics.drawable.StateListDrawable();
-        etBg.addState(new int[]{android.R.attr.state_focused}, etFocus);
-        etBg.addState(new int[]{}, etNorm);
-        et.setBackground(etBg);
-        etPort.setBackground(etBg);
-
-        android.app.AlertDialog dialog = new AlertDialog.Builder(this, R.style.Theme_Jiayuektv_Dialog)
-                .setTitle("设置")
-                .setView(sv)
-                .setNegativeButton("取消", null)
-                .setPositiveButton("保存并连接", null)
-                .setCancelable(true)
-                .create();
-        dialog.show();
-        Button connect = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
         connect.setOnClickListener(v -> {
-            String entered = et.getText().toString().trim();
             final String server;
             try {
-                server = serverAddress(entered);
-            } catch (Exception error) {
-                et.setError("请输入有效的 IP:端口或 HTTPS 地址");
+                server = serverAddress(address.getText().toString().trim());
+            } catch (java.net.URISyntaxException error) {
+                address.setError("请输入有效的 IP:端口或 HTTPS 地址");
+                address.requestFocus();
                 return;
             }
-            String password = etPassword.getText().toString();
-            SharedPreferences accessPrefs = getSharedPreferences(ACCESS_PREFS, MODE_PRIVATE);
+            String enteredPassword = password.getText().toString();
             String storedToken = savedAccessToken(server);
+            scan.setEnabled(false);
             connect.setEnabled(false);
-            accessStatus.setVisibility(View.VISIBLE);
-            accessStatus.setText("正在验证服务器…");
+            address.setEnabled(false);
+            password.setEnabled(false);
+            status.setText("正在验证服务器…");
             exec.execute(() -> {
                 final String token;
                 try {
-                    token = Api.verify(server, storedToken, password);
+                    token = Api.verify(server, storedToken, enteredPassword);
                 } catch (Exception error) {
                     ui.post(() -> {
                         if (!dialog.isShowing()) return;
+                        scan.setEnabled(true);
                         connect.setEnabled(true);
-                        accessStatus.setText(error instanceof java.io.IOException && error.getMessage() != null
+                        address.setEnabled(true);
+                        password.setEnabled(true);
+                        status.setText(error instanceof java.io.IOException && error.getMessage() != null
                                 ? error.getMessage() : "无法连接服务器，请检查地址和网络");
                     });
                     return;
                 }
                 ui.post(() -> {
                     if (!dialog.isShowing()) return;
-                    int rid = rg.getCheckedRadioButtonId();
-                    String vd = rid == rbAcc.getId() ? "accompaniment"
-                            : rid == rbOrig.getId() ? "original" : "last";
-                    String newMode = rgMode.getCheckedRadioButtonId() == rbHls.getId() ? "hls" : "direct";
-                    int idleVal = idleOptions[0];
-                    for (int i = 0; i < idleRbs.length; i++) {
-                        if (idleRbs[i].isChecked()) idleVal = idleOptions[i];
-                    }
-                    sp.edit()
-                            .putString(KEY_VOICE_DEFAULT, vd)
-                            .putString(KEY_PLAY_MODE, newMode)
-                            .putBoolean(KEY_FILL_SCREEN, swFill.isChecked())
-                            .putInt(KEY_RANDOM_IDLE_MIN, idleVal)
-                            .putInt(KEY_CFG_VER, CFG_VER_CURRENT)
-                            .putString(KEY_SERVER, server)
-                            .apply();
-                    accessPrefs.edit().putString(KEY_ACCESS_SERVER, server).putString(KEY_ACCESS_TOKEN, token).apply();
+                    saveOptions.run();
+                    sp.edit().putString(KEY_SERVER, server).apply();
+                    getSharedPreferences(ACCESS_PREFS, MODE_PRIVATE).edit()
+                            .putString(KEY_ACCESS_SERVER, server).putString(KEY_ACCESS_TOKEN, token).apply();
                     Api.useServer(server, token);
                     if (ctrlWS != null) {
                         ctrlWS.close();
@@ -1542,169 +1408,155 @@ public class MainActivity extends AppCompatActivity {
                     }
                     applyFillScreen();
                     restartPlayback();
-                    etPassword.setText("");
+                    password.setText("");
                     dialog.dismiss();
                     Toast.makeText(this, "已连接 " + server, Toast.LENGTH_SHORT).show();
                 });
             });
         });
-        // TV 遥控：聚焦地址框但隐藏软键盘（打开设置默认焦点在顶部，方向键从地址框开始导航）
-        // 注意：show() 后 view 尚未 attach，直接 requestFocus() 会失败导致焦点落到取消按钮，
-        // 必须等 onShow 回调（此时 view 已 attach）再请求焦点
-        dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
-        dialog.setOnShowListener(d -> et.requestFocus());
-        // 输入框：方向键上下强制跳焦点（TV 遥控不乱跳），左右保留光标编辑
-        android.view.View.OnKeyListener editNav = (v, keyCode, event) -> {
-            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN) {
-                if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) {
-                    android.view.View f = v.focusSearch(android.view.View.FOCUS_DOWN);
-                    if (f != null) f.requestFocus();
-                    return true;
-                }
-                if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) {
-                    android.view.View f = v.focusSearch(android.view.View.FOCUS_UP);
-                    if (f != null) f.requestFocus();
-                    return true;
-                }
-                if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) {
-                    int p = ((android.widget.EditText) v).getSelectionStart();
-                    ((android.widget.EditText) v).setSelection(Math.min(p + 1, ((android.widget.EditText) v).length()));
-                    return true;
-                }
-                if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) {
-                    int p = ((android.widget.EditText) v).getSelectionStart();
-                    ((android.widget.EditText) v).setSelection(Math.max(p - 1, 0));
-                    return true;
-                }
-            }
-            return false;
-        };
-        et.setOnKeyListener(editNav);
-        etPassword.setOnKeyListener(editNav);
-        etPort.setOnKeyListener(editNav);
-        // 深蓝紫渐变背景（不再是纯黑），与主界面深色基调衔接但明显更"彩色"
-        android.graphics.drawable.GradientDrawable dlgBg = new android.graphics.drawable.GradientDrawable(
-                android.graphics.drawable.GradientDrawable.Orientation.TL_BR,
-                new int[]{0xFF3A3F6E, 0xFF252A48});
-        dialog.getWindow().getDecorView().setBackground(dlgBg);
-        // 保存/取消按钮：主次配色（青渐变 = 保存，灰紫渐变 = 取消）
-        try {
-            Button bPos = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
-            Button bNeg = dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
-            bPos.setBackgroundResource(R.drawable.bg_btn_primary);
-            bNeg.setBackgroundResource(R.drawable.bg_btn_secondary);
-            bPos.setTextColor(0xFF002C3D);
-            bNeg.setTextColor(Color.WHITE);
-            bPos.setAllCaps(false);
-            bNeg.setAllCaps(false);
-        } catch (Exception ignored) {
+        String[] titles = {"服务端与连接", "视频与显示", "音频设置"};
+        LinearLayout[] pages = {connection, video, audio};
+        View[] firstFields = {address, fill, voice.getChildAt(0)};
+        Button[] tabs = new Button[titles.length];
+        for (int i = 0; i < titles.length; i++) {
+            final int page = i;
+            Button tab = settingsButton(titles[i]);
+            tabs[i] = tab;
+            tab.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+            tab.setPadding(dp(14), 0, dp(8), 0);
+            LinearLayout.LayoutParams tabParams = new LinearLayout.LayoutParams(-1, dp(52));
+            tabParams.topMargin = dp(i == 0 ? 16 : 4);
+            navigation.addView(tab, tabParams);
+            ScrollView scroll = new ScrollView(this);
+            scroll.setFillViewport(true);
+            scroll.setFocusable(false);
+            scroll.addView(pages[i]);
+            scroll.setVisibility(i == 0 ? View.VISIBLE : View.GONE);
+            panels.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+            tab.setSelected(i == 0);
+            tab.setNextFocusRightId(firstFields[i].getId());
+            tab.setOnKeyListener((v, key, event) -> {
+                if (key != KeyEvent.KEYCODE_DPAD_RIGHT || event.getAction() != KeyEvent.ACTION_DOWN) return false;
+                return firstFields[page].requestFocus();
+            });
+            firstFields[i].setNextFocusLeftId(tab.getId());
+            tab.setOnFocusChangeListener((v, focused) -> {
+                if (focused) selectSettingsPage(panels, tabs, page);
+            });
+            tab.setOnClickListener(v -> {
+                selectSettingsPage(panels, tabs, page);
+                firstFields[page].requestFocus();
+            });
         }
+        address.setNextFocusDownId(password.getId());
+        address.setOnKeyListener((v, key, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (key == KeyEvent.KEYCODE_DPAD_DOWN) return password.requestFocus();
+            return key == KeyEvent.KEYCODE_DPAD_LEFT && address.getSelectionStart() <= 0 && tabs[0].requestFocus();
+        });
+        password.setOnKeyListener((v, key, event) -> {
+            if (event.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (key == KeyEvent.KEYCODE_DPAD_UP) return address.requestFocus();
+            if (key == KeyEvent.KEYCODE_DPAD_DOWN) return scan.requestFocus();
+            return key == KeyEvent.KEYCODE_DPAD_LEFT && password.getSelectionStart() <= 0 && tabs[0].requestFocus();
+        });
+        password.setNextFocusUpId(address.getId());
+        password.setNextFocusDownId(scan.getId());
+        scan.setNextFocusUpId(password.getId());
+        connect.setNextFocusUpId(password.getId());
+        scan.setNextFocusRightId(connect.getId());
+        connect.setNextFocusLeftId(scan.getId());
 
-        // ===== TV 遥控焦点顺序：纵向主链 + 行内横向，方向键不乱跳 =====
-        int idAddr = View.generateViewId(); et.setId(idAddr);
-        int idPassword = View.generateViewId(); etPassword.setId(idPassword);
-        int idPortV = View.generateViewId(); etPort.setId(idPortV);
-        int idScanV = View.generateViewId(); btnScan.setId(idScanV);
-        int idFillV = View.generateViewId(); rowFill.setId(idFillV);
-        int idFillSw = View.generateViewId(); swFill.setId(idFillSw);
-        int idAccV = View.generateViewId(); rbAcc.setId(idAccV);
-        int idOrigV = View.generateViewId(); rbOrig.setId(idOrigV);
-        int idLastV = View.generateViewId(); rbLast.setId(idLastV);
-        int idHlsV = View.generateViewId(); rbHls.setId(idHlsV);
-        int idDirectV = View.generateViewId(); rbDirect.setId(idDirectV);
-        int[] idleIds = new int[4];
-        for (int i = 0; i < 4; i++) { idleIds[i] = View.generateViewId(); idleRbs[i].setId(idleIds[i]); }
-        Button bCancelV = dialog.getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
-        Button bSaveV = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
-        int idCancelV = View.generateViewId(); bCancelV.setId(idCancelV);
-        int idSaveV = View.generateViewId(); bSaveV.setId(idSaveV);
+        dialog.setContentView(layout);
+        Window window = dialog.getWindow();
+        window.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        window.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+                | WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        dialog.show();
+        window.setLayout(-1, -1);
+        window.getDecorView().setSystemUiVisibility(getWindow().getDecorView().getSystemUiVisibility());
+        tabs[0].setFocusableInTouchMode(true);
+        tabs[0].requestFocus();
+    }
 
-        // 下：纵向主链（地址→端口→撑满→伴唱→HLS→关闭→取消），保存循环回顶部
-        et.setNextFocusDownId(idPassword);
-        etPassword.setNextFocusDownId(idPortV);
-        etPort.setNextFocusDownId(idFillV);
-        btnScan.setNextFocusDownId(idFillV);
-        rowFill.setNextFocusDownId(idAccV);
-        swFill.setNextFocusDownId(idAccV);
-        rbAcc.setNextFocusDownId(idHlsV);
-        rbOrig.setNextFocusDownId(idDirectV);
-        rbLast.setNextFocusDownId(idDirectV);
-        rbHls.setNextFocusDownId(idleIds[0]);
-        rbDirect.setNextFocusDownId(idleIds[1]);
-        for (int i = 0; i < 4; i++) idleRbs[i].setNextFocusDownId(idCancelV);
-        // 弹窗底部按钮按"下"直接循环回顶部地址框（取消→保存是同行右移，会让用户误以为“下=右”）
-        bCancelV.setNextFocusDownId(idAddr);
-        bSaveV.setNextFocusDownId(idAddr);
-
-        // 上：反向主链
-        et.setNextFocusUpId(idSaveV);
-        etPassword.setNextFocusUpId(idAddr);
-        etPort.setNextFocusUpId(idPassword);
-        btnScan.setNextFocusUpId(idPassword);
-        rowFill.setNextFocusUpId(idPortV);
-        swFill.setNextFocusUpId(idPortV);
-        rbAcc.setNextFocusUpId(idFillV);
-        rbOrig.setNextFocusUpId(idFillV);
-        rbLast.setNextFocusUpId(idFillV);
-        rbHls.setNextFocusUpId(idAccV);
-        rbDirect.setNextFocusUpId(idLastV);
-        for (int i = 0; i < 4; i++) idleRbs[i].setNextFocusUpId(i == 0 ? idHlsV : idDirectV);
-        bCancelV.setNextFocusUpId(idleIds[3]);
-        bSaveV.setNextFocusUpId(idAddr);
-
-        // 左/右：行内横向（组内相邻）
-        etPort.setNextFocusRightId(idScanV);
-        btnScan.setNextFocusLeftId(idPortV);
-        rbAcc.setNextFocusRightId(idOrigV);
-        rbOrig.setNextFocusLeftId(idAccV);
-        rbOrig.setNextFocusRightId(idLastV);
-        rbLast.setNextFocusLeftId(idOrigV);
-        rbHls.setNextFocusRightId(idDirectV);
-        rbDirect.setNextFocusLeftId(idHlsV);
-        for (int i = 0; i < 4; i++) {
-            if (i < 3) idleRbs[i].setNextFocusRightId(idleIds[i + 1]);
-            if (i > 0) idleRbs[i].setNextFocusLeftId(idleIds[i - 1]);
+    private void selectSettingsPage(FrameLayout panels, Button[] tabs, int selected) {
+        for (int i = 0; i < tabs.length; i++) {
+            tabs[i].setSelected(i == selected);
+            panels.getChildAt(i).setVisibility(i == selected ? View.VISIBLE : View.GONE);
         }
-        bCancelV.setNextFocusRightId(idSaveV);
-        bSaveV.setNextFocusLeftId(idCancelV);
+    }
 
-        // ===== 方向语义强制：上下=纵向、左右=横向；跨行乱跳（右=下/上=右）被拦截 =====
-        android.view.View.OnKeyListener dirNav = (v, keyCode, event) -> {
-            if (event.getAction() != android.view.KeyEvent.ACTION_DOWN) return false;
-            int dir;
-            boolean isHoriz;
-            if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_UP) { dir = android.view.View.FOCUS_UP; isHoriz = false; }
-            else if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_DOWN) { dir = android.view.View.FOCUS_DOWN; isHoriz = false; }
-            else if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_LEFT) { dir = android.view.View.FOCUS_LEFT; isHoriz = true; }
-            else if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_RIGHT) { dir = android.view.View.FOCUS_RIGHT; isHoriz = true; }
-            else return false;
-            android.view.View t = v.focusSearch(dir);
-            if (t == null || t == v || !t.isFocusable()) return true;
-            int[] a = new int[2]; int[] b = new int[2];
-            v.getLocationOnScreen(a); t.getLocationOnScreen(b);
-            if (isHoriz) {
-                // 左右：目标必须与当前水平带重叠（同行），否则不跳（防止“右=下跳”）
-                boolean sameRow = (b[1] < a[1] + v.getHeight()) && (a[1] < b[1] + t.getHeight());
-                if (!sameRow) return true;
-            } else {
-                // 上下：用控件中心比较方向（同行也算“方向正确”，避免同 y 的取消/保存被误拦；
-                // 只拦真正“往反方向跳”的情况：按下时目标中心在上方 / 按上时目标中心在下方）
-                int ay = a[1] + v.getHeight() / 2;
-                int by = b[1] + t.getHeight() / 2;
-                boolean dirOk = dir == android.view.View.FOCUS_DOWN ? (by >= ay) : (by <= ay);
-                if (!dirOk) return true;
-            }
-            t.requestFocus();
-            return true;
-        };
-        for (android.widget.RadioGroup g : new android.widget.RadioGroup[]{rg, rgMode, rgIdle}) {
-            for (int i = 0; i < g.getChildCount(); i++) g.getChildAt(i).setOnKeyListener(dirNav);
+    private TextView settingsText(String label, int size, int color) {
+        TextView text = new TextView(this);
+        text.setText(label);
+        text.setTextSize(size);
+        text.setTextColor(color);
+        return text;
+    }
+
+    private LinearLayout settingsPanel(String title) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(24), dp(20), dp(24), dp(20));
+        TextView heading = settingsText(title, 24, Color.WHITE);
+        heading.setPadding(0, 0, 0, dp(12));
+        panel.addView(heading);
+        return panel;
+    }
+
+    private EditText settingsInput(LinearLayout panel, String label, String hint, int width, int type) {
+        TextView caption = settingsText(label, 16, 0xFFB4BCC5);
+        caption.setPadding(0, dp(10), 0, 0);
+        panel.addView(caption);
+        EditText input = new EditText(this);
+        input.setId(View.generateViewId());
+        caption.setLabelFor(input.getId());
+        input.setTextColor(Color.WHITE);
+        input.setTextSize(20);
+        input.setHintTextColor(0xFF9AA4B0);
+        input.setSingleLine(true);
+        input.setInputType(type);
+        input.setHint(hint);
+        input.setBackgroundTintList(new ColorStateList(
+                new int[][]{new int[]{android.R.attr.state_focused}, new int[]{}},
+                new int[]{0xFF36C7D9, 0xFF8995A2}));
+        panel.addView(input, new LinearLayout.LayoutParams(width, dp(52)));
+        return input;
+    }
+
+    private Button settingsButton(String label) {
+        Button button = new Button(this);
+        button.setId(View.generateViewId());
+        button.setAllCaps(false);
+        button.setText(label);
+        button.setTextColor(Color.WHITE);
+        button.setMinWidth(dp(100));
+        button.setBackgroundResource(R.drawable.settings_action);
+        return button;
+    }
+
+    private RadioGroup settingsOptions(LinearLayout panel, String label, String[] options, int selected) {
+        TextView caption = settingsText(label, 16, 0xFFB4BCC5);
+        caption.setPadding(0, dp(12), 0, 0);
+        panel.addView(caption);
+        RadioGroup group = new RadioGroup(this);
+        group.setOrientation(RadioGroup.HORIZONTAL);
+        for (String option : options) {
+            RadioButton button = new RadioButton(this);
+            button.setId(View.generateViewId());
+            button.setText(option);
+            button.setTextColor(Color.WHITE);
+            button.setButtonDrawable(R.drawable.radio_btn);
+            button.setBackgroundResource(R.drawable.focus_bg);
+            group.addView(button);
         }
-        rowFill.setOnKeyListener(dirNav);
-        swFill.setOnKeyListener(dirNav);
-        btnScan.setOnKeyListener(dirNav);
-        bCancelV.setOnKeyListener(dirNav);
-        bSaveV.setOnKeyListener(dirNav);
+        group.check(group.getChildAt(selected).getId());
+        panel.addView(group);
+        return group;
+    }
+
+    private int settingsOptionIndex(RadioGroup group) {
+        return group.indexOfChild(group.findViewById(group.getCheckedRadioButtonId()));
     }
 
     private static String serverAddress(String value) throws java.net.URISyntaxException {
