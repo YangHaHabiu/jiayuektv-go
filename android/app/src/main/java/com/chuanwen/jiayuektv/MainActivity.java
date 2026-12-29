@@ -39,10 +39,8 @@ import com.google.zxing.qrcode.QRCodeWriter;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.net.HttpURLConnection;
 import java.net.InetAddress;
 import java.net.NetworkInterface;
-import java.net.URL;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -67,6 +65,9 @@ public class MainActivity extends AppCompatActivity {
 
     private static final String PREFS = "jiayue_prefs";
     private static final String KEY_SERVER = "server";
+    private static final String ACCESS_PREFS = "ktv_access";
+    private static final String KEY_ACCESS_TOKEN = "session_token";
+    private static final String KEY_ACCESS_SERVER = "session_server";
     private static final String KEY_VOICE_DEFAULT = "voice_default";
     private static final String KEY_PLAY_MODE = "play_mode";   // direct | hls（默认 hls）
     private static final String KEY_CORE = "core";             // media3 | vlc（直连默认 vlc）
@@ -290,7 +291,7 @@ public class MainActivity extends AppCompatActivity {
         if (server.isEmpty()) {
             showSettingsDialog();
         } else {
-            Api.base = server;
+            Api.useServer(server, savedAccessToken(server));
             start();
         }
     }
@@ -375,14 +376,14 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private String hlsUrl(long sid) {
-        return Api.base + "/hls/" + sid + "/master.m3u8";
+        return Api.base() + "/hls/" + sid + "/master.m3u8";
     }
 
     /** 直连流 URL；startMs>0 时带起始位置参数（服务端 ffmpeg -ss 从该位置开始转码输出）。 */
     private String streamUrl(long sid, int track, long startMs) {
         String u = track >= 0
-                ? (Api.base + "/stream/" + sid + "?track=" + track)
-                : (Api.base + "/stream/" + sid);
+                ? (Api.base() + "/stream/" + sid + "?track=" + track)
+                : (Api.base() + "/stream/" + sid);
         if (startMs > 0) {
             u += (u.contains("?") ? "&" : "?") + "start=" + startMs;
         }
@@ -711,12 +712,23 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void pollState() {
-        if (Api.base.isEmpty()) return;
+        if (Api.base().isEmpty()) return;
         exec.execute(() -> {
             try {
+                String server = Api.base();
+                if (server.isEmpty()) return;
+                String token = Api.tokenFor(server + "/api/player/state");
                 Api.HttpResult r = Api.get("/api/player/state");
+                if (r.code == 401) {
+                    ui.post(() -> {
+                        if (server.equals(Api.base()) && token.equals(Api.tokenFor(server + "/api/player/state"))) {
+                            accessRejected();
+                        }
+                    });
+                    return;
+                }
                 if (r.code != 200) {
-                    ui.post(() -> tvInfo.setText("未连接服务器 (" + Api.base + ")"));
+                    ui.post(() -> tvInfo.setText("未连接服务器 (" + server + ")"));
                     return;
                 }
                 JSONObject data = new JSONObject(r.body);
@@ -739,6 +751,7 @@ public class MainActivity extends AppCompatActivity {
                 final String fTitle = title, fArtist = artist, fNTitle = ntitle, fNArtist = nartist;
                 final long fNid = nid;
                 ui.post(() -> {
+                    if (!server.equals(Api.base()) || !token.equals(Api.tokenFor(server + "/api/player/state"))) return;
                     applyFillScreen(); // 每轮轮询应用画面缩放：VLC 视频尺寸就绪后自动生效
                     onState(fSid, fTitle, fArtist, fNTitle, fNArtist, fNid);
                 });
@@ -746,6 +759,28 @@ public class MainActivity extends AppCompatActivity {
                 ui.post(() -> tvInfo.setText("服务器连接中…"));
             }
         });
+    }
+
+    private void accessRejected() {
+        getSharedPreferences(ACCESS_PREFS, MODE_PRIVATE).edit().remove(KEY_ACCESS_TOKEN).apply();
+        Api.useServer("", "");
+        ui.removeCallbacks(pollRunnable);
+        if (ctrlWS != null) {
+            ctrlWS.close();
+            ctrlWS = null;
+        }
+        cancelDirectWatchdog();
+        cancelHlsWatchdog();
+        playingSongId = -1;
+        if (core != null) core.stop();
+        showIdle();
+        tvInfo.setText("访问验证已失效，请在设置中输入服务器访问密码");
+        Toast.makeText(this, "请在设置中重新验证服务器访问密码", Toast.LENGTH_LONG).show();
+    }
+
+    private String savedAccessToken(String server) {
+        SharedPreferences access = getSharedPreferences(ACCESS_PREFS, MODE_PRIVATE);
+        return server.equals(access.getString(KEY_ACCESS_SERVER, "")) ? access.getString(KEY_ACCESS_TOKEN, "") : "";
     }
 
     private void onState(long sid, String title, String artist, String ntitle, String nartist, long nid) {
@@ -1107,8 +1142,8 @@ public class MainActivity extends AppCompatActivity {
             }
             return;
         }
-        if (Api.base.isEmpty()) return;
-        String url = Api.base + "/m/";
+        if (Api.base().isEmpty()) return;
+        String url = Api.base() + "/m/";
         try {
             QRCodeWriter w = new QRCodeWriter();
             BitMatrix m = w.encode(url, BarcodeFormat.QR_CODE, 400, 400);
@@ -1208,15 +1243,28 @@ public class MainActivity extends AppCompatActivity {
 
         // 服务器地址
         TextView t1 = new TextView(this);
-        t1.setText("服务器地址（IP:端口）");
+        t1.setText("服务器地址");
         t1.setTextColor(Color.WHITE);
         EditText et = new EditText(this);
-        et.setHint("例如 192.168.1.100:8086");
+        et.setHint("局域网 IP:端口或 https:// 域名");
         et.setHintTextColor(0xFF8A8AA3);
         et.setTextColor(Color.WHITE);
-        et.setText(cur.replace("http://", ""));
+        et.setText(cur);
         root.addView(t1);
         root.addView(et);
+
+        EditText etPassword = new EditText(this);
+        etPassword.setHint("服务器访问密码（启用时填写）");
+        etPassword.setTextColor(Color.WHITE);
+        etPassword.setHintTextColor(0xFF8A8AA3);
+        etPassword.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        etPassword.setSingleLine(true);
+        etPassword.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(256)});
+        root.addView(etPassword);
+        TextView accessStatus = new TextView(this);
+        accessStatus.setTextColor(0xFFFFB5AF);
+        accessStatus.setVisibility(View.GONE);
+        root.addView(accessStatus);
 
         // 扫描服务端（端口默认 8086）
         LinearLayout scanRow = new LinearLayout(this);
@@ -1435,13 +1483,45 @@ public class MainActivity extends AppCompatActivity {
                 .setTitle("设置")
                 .setView(sv)
                 .setNegativeButton("取消", null)
-                .setPositiveButton("保存", (d, w) -> {
-                    String v = et.getText().toString().trim().replace("http://", "");
+                .setPositiveButton("保存并连接", null)
+                .setCancelable(true)
+                .create();
+        dialog.show();
+        Button connect = dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+        connect.setOnClickListener(v -> {
+            String entered = et.getText().toString().trim();
+            final String server;
+            try {
+                server = serverAddress(entered);
+            } catch (Exception error) {
+                et.setError("请输入有效的 IP:端口或 HTTPS 地址");
+                return;
+            }
+            String password = etPassword.getText().toString();
+            SharedPreferences accessPrefs = getSharedPreferences(ACCESS_PREFS, MODE_PRIVATE);
+            String storedToken = savedAccessToken(server);
+            connect.setEnabled(false);
+            accessStatus.setVisibility(View.VISIBLE);
+            accessStatus.setText("正在验证服务器…");
+            exec.execute(() -> {
+                final String token;
+                try {
+                    token = Api.verify(server, storedToken, password);
+                } catch (Exception error) {
+                    ui.post(() -> {
+                        if (!dialog.isShowing()) return;
+                        connect.setEnabled(true);
+                        accessStatus.setText(error instanceof java.io.IOException && error.getMessage() != null
+                                ? error.getMessage() : "无法连接服务器，请检查地址和网络");
+                    });
+                    return;
+                }
+                ui.post(() -> {
+                    if (!dialog.isShowing()) return;
                     int rid = rg.getCheckedRadioButtonId();
                     String vd = rid == rbAcc.getId() ? "accompaniment"
                             : rid == rbOrig.getId() ? "original" : "last";
                     String newMode = rgMode.getCheckedRadioButtonId() == rbHls.getId() ? "hls" : "direct";
-                    String oldMode = sp.getString(KEY_PLAY_MODE, "hls");
                     int idleVal = idleOptions[0];
                     for (int i = 0; i < idleRbs.length; i++) {
                         if (idleRbs[i].isChecked()) idleVal = idleOptions[i];
@@ -1452,27 +1532,22 @@ public class MainActivity extends AppCompatActivity {
                             .putBoolean(KEY_FILL_SCREEN, swFill.isChecked())
                             .putInt(KEY_RANDOM_IDLE_MIN, idleVal)
                             .putInt(KEY_CFG_VER, CFG_VER_CURRENT)
+                            .putString(KEY_SERVER, server)
                             .apply();
-                    applyFillScreen(); // 立即应用画面缩放
-                    if (!v.isEmpty()) {
-                        String url = v.startsWith("http") ? v : "http://" + v;
-                        sp.edit().putString(KEY_SERVER, url).apply();
-                        Api.base = url;
-                        restartPlayback();
-                        Toast.makeText(this, "已保存，连接 " + url, Toast.LENGTH_SHORT).show();
-                    } else if (!newMode.equals(oldMode) && playingSongId > 0) {
-                        // 播放模式已切换：立即按新模式重播当前歌（切内核），
-                        // 避免"设置已切但当前歌还在旧内核播放"的控制错位
-                        userPaused = false;
-                        hlsFallback = false;
-                        playerErrorCount = 0;
-                        btnPlay.setText("暂停");
-                        playSong(playingSongId);
+                    accessPrefs.edit().putString(KEY_ACCESS_SERVER, server).putString(KEY_ACCESS_TOKEN, token).apply();
+                    Api.useServer(server, token);
+                    if (ctrlWS != null) {
+                        ctrlWS.close();
+                        ctrlWS = null;
                     }
-                })
-                .setCancelable(true)
-                .create();
-        dialog.show();
+                    applyFillScreen();
+                    restartPlayback();
+                    etPassword.setText("");
+                    dialog.dismiss();
+                    Toast.makeText(this, "已连接 " + server, Toast.LENGTH_SHORT).show();
+                });
+            });
+        });
         // TV 遥控：聚焦地址框但隐藏软键盘（打开设置默认焦点在顶部，方向键从地址框开始导航）
         // 注意：show() 后 view 尚未 attach，直接 requestFocus() 会失败导致焦点落到取消按钮，
         // 必须等 onShow 回调（此时 view 已 attach）再请求焦点
@@ -1505,6 +1580,7 @@ public class MainActivity extends AppCompatActivity {
             return false;
         };
         et.setOnKeyListener(editNav);
+        etPassword.setOnKeyListener(editNav);
         etPort.setOnKeyListener(editNav);
         // 深蓝紫渐变背景（不再是纯黑），与主界面深色基调衔接但明显更"彩色"
         android.graphics.drawable.GradientDrawable dlgBg = new android.graphics.drawable.GradientDrawable(
@@ -1526,6 +1602,7 @@ public class MainActivity extends AppCompatActivity {
 
         // ===== TV 遥控焦点顺序：纵向主链 + 行内横向，方向键不乱跳 =====
         int idAddr = View.generateViewId(); et.setId(idAddr);
+        int idPassword = View.generateViewId(); etPassword.setId(idPassword);
         int idPortV = View.generateViewId(); etPort.setId(idPortV);
         int idScanV = View.generateViewId(); btnScan.setId(idScanV);
         int idFillV = View.generateViewId(); rowFill.setId(idFillV);
@@ -1543,7 +1620,8 @@ public class MainActivity extends AppCompatActivity {
         int idSaveV = View.generateViewId(); bSaveV.setId(idSaveV);
 
         // 下：纵向主链（地址→端口→撑满→伴唱→HLS→关闭→取消），保存循环回顶部
-        et.setNextFocusDownId(idPortV);
+        et.setNextFocusDownId(idPassword);
+        etPassword.setNextFocusDownId(idPortV);
         etPort.setNextFocusDownId(idFillV);
         btnScan.setNextFocusDownId(idFillV);
         rowFill.setNextFocusDownId(idAccV);
@@ -1560,8 +1638,9 @@ public class MainActivity extends AppCompatActivity {
 
         // 上：反向主链
         et.setNextFocusUpId(idSaveV);
-        etPort.setNextFocusUpId(idAddr);
-        btnScan.setNextFocusUpId(idAddr);
+        etPassword.setNextFocusUpId(idAddr);
+        etPort.setNextFocusUpId(idPassword);
+        btnScan.setNextFocusUpId(idPassword);
         rowFill.setNextFocusUpId(idPortV);
         swFill.setNextFocusUpId(idPortV);
         rbAcc.setNextFocusUpId(idFillV);
@@ -1628,7 +1707,19 @@ public class MainActivity extends AppCompatActivity {
         bSaveV.setOnKeyListener(dirNav);
     }
 
-    /** 局域网扫描服务端：本机网段 1-254 并发探测 /api/stats，端口可指定（默认 8086）。 */
+    private static String serverAddress(String value) throws java.net.URISyntaxException {
+        String raw = value.contains("://") ? value : "http://" + value;
+        java.net.URI uri = new java.net.URI(raw);
+        String scheme = uri.getScheme();
+        if (!("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                || uri.getHost() == null || uri.getUserInfo() != null || uri.getQuery() != null || uri.getFragment() != null
+                || uri.getPort() == 0 || uri.getPort() > 65535 || !(uri.getPath().isEmpty() || "/".equals(uri.getPath()))) {
+            throw new java.net.URISyntaxException(value, "Invalid server address");
+        }
+        return scheme.toLowerCase(java.util.Locale.ROOT) + "://" + uri.getRawAuthority();
+    }
+
+    /** 局域网扫描服务端，端口可指定（默认 8086）。 */
     private void scanServers(int port, Callback<List<String>> done) {
         exec.execute(() -> {
             final List<String> found = Collections.synchronizedList(new ArrayList<>());
@@ -1643,13 +1734,9 @@ public class MainActivity extends AppCompatActivity {
                     final String ip = sub + i;
                     pool.execute(() -> {
                         try {
-                            HttpURLConnection c = (HttpURLConnection) new URL("http://" + ip + ":" + port + "/api/stats").openConnection();
-                            c.setConnectTimeout(700);
-                            c.setReadTimeout(700);
-                            if (c.getResponseCode() == 200) {
+                            if (Api.isServer("http://" + ip + ":" + port)) {
                                 found.add(ip + ":" + port);
                             }
-                            c.disconnect();
                         } catch (Exception ignored) {
                         }
                     });

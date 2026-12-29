@@ -1,8 +1,5 @@
-# 单阶段镜像（飞牛系统推荐）
-#
-# 直接使用已交叉编译好的 linux/amd64 静态二进制（ktv-server-linux-amd64，
-# CGO_ENABLED=0 纯静态，任何 Linux 发行版都可运行），飞牛上构建时无需下载
-# Go 工具链，只拉 debian 基础镜像 + 安装 ffmpeg，构建快且稳定。
+# 用已编译的 Linux 服务端构建运行镜像，无需 Go 工具链。
+# SERVER_BINARY 是构建上下文内与目标镜像架构匹配的二进制路径。
 #
 # 运行阶段依赖：
 #   - libva2/libva-drm2  ：VAAPI 运行时库
@@ -25,7 +22,8 @@ RUN apt-get update && apt-get install -y \
 
 WORKDIR /app
 
-COPY ktv-server-linux-amd64 ./ktv-server
+ARG SERVER_BINARY=build/ktv-server
+COPY ${SERVER_BINARY} ./ktv-server
 COPY web ./web
 # Windows 上交叉编译的产物没有 Unix 执行位，COPY 会保留该权限，需显式添加。
 RUN chmod +x ./ktv-server

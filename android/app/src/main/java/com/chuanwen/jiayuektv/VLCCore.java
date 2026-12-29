@@ -86,7 +86,7 @@ public class VLCCore implements PlayerCore {
     @Override
     public void play(String url) {
         currentUrl = url;
-        Media media = new Media(libVLC, Uri.parse(url));
+        Media media = new Media(libVLC, streamUri(url));
         if (pendingTrack >= 0) {
             // 起播前预选目标音轨（libVLC 音轨 id 从 1 起）：避免起播默认音轨后再切换
             // 导致音频管线重建、起播几秒无声
@@ -153,7 +153,7 @@ public class VLCCore implements PlayerCore {
     private void reloadCurrent() {
         if (currentUrl == null) return;
         try {
-            Media media = new Media(libVLC, Uri.parse(currentUrl));
+            Media media = new Media(libVLC, streamUri(currentUrl));
             if (pendingTrack >= 0) {
                 media.addOption(":audio-track=" + (pendingTrack + 1));
             }
@@ -162,6 +162,13 @@ public class VLCCore implements PlayerCore {
             media.release();
         } catch (Exception ignored) {
         }
+    }
+
+    private Uri streamUri(String url) {
+        Uri uri = Uri.parse(url);
+        String token = Api.tokenFor(url);
+        if (token.isEmpty()) return uri;
+        return uri.buildUpon().encodedAuthority("ktv:" + token + "@" + uri.getEncodedAuthority()).build();
     }
 
     @Override

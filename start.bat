@@ -1,25 +1,33 @@
 @echo off
-cd /d %~dp0
+setlocal EnableExtensions DisableDelayedExpansion
 
-set ADMIN_PASSWORD=admin888
-set PORT=8086
-set DATA_DIR=%CD%\data
-set MV_DIR=%CD%\mv
-set MV_NET_DIR=%CD%\mv-net
-set SINGER_DIR=%CD%\singer
-set WEB_DIR=%CD%\web
+pushd "%~dp0"
+if errorlevel 1 exit /b 1
 
-echo ============================================
-echo   JIAYUE KTV starting...
-echo   URL: http://127.0.0.1:8080
-echo   MV_DIR: %MV_DIR%
-echo   DATA_DIR: %DATA_DIR%
-echo   ADMIN_PASSWORD: admin888
-echo ============================================
-echo.
+set "KTV_BINARY=ktv-server.exe"
+if not exist "%KTV_BINARY%" set "KTV_BINARY=build\ktv-server.exe"
+if not exist "%KTV_BINARY%" (
+    echo KTV server executable not found. Put ktv-server.exe next to this script or in build\. 1>&2
+    popd
+    exit /b 1
+)
 
-start "jiayue-ktv-server" "%CD%\ktv-server.exe"
+if not defined PORT set "PORT=8086"
+if not defined DATA_DIR set "DATA_DIR=%CD%\data"
+if not defined MV_DIR set "MV_DIR=%CD%\mv"
+if not defined MV_NET_DIR set "MV_NET_DIR=%CD%\mv-net"
+if not defined SINGER_DIR set "SINGER_DIR=%CD%\singer"
+if not defined WEB_DIR if exist "web\index.html" set "WEB_DIR=%CD%\web"
+if not defined WEB_DIR set "WEB_DIR=%CD%\build\web"
+if not exist "%WEB_DIR%\index.html" (
+    echo KTV web resources not found. Put web\ next to this script or in build\. 1>&2
+    popd
+    exit /b 1
+)
 
-timeout /t 2 >nul
-echo Started. Open http://127.0.0.1:8080 in browser
-pause
+echo KTV admin: http://localhost:%PORT%/admin/
+".\%KTV_BINARY%"
+set "KTV_EXIT=%ERRORLEVEL%"
+
+popd
+exit /b %KTV_EXIT%

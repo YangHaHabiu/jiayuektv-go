@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>访问验证 · 家悦K歌</title>
+<style>
+  :root { color-scheme: dark; font: 18px system-ui, sans-serif; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: #141521; color: #f4f5fa; }
+  form { width: min(24rem, calc(100% - 5rem)); padding: 1.75rem; background: #222437; border: 1px solid #414660; border-radius: 1rem; }
+  h1 { margin: 0 0 1.25rem; font-size: 1.5rem; }
+  label, input, button { display: block; }
+  input, button { box-sizing: border-box; width: 100%; font: inherit; border-radius: .5rem; }
+  input { margin: .5rem 0 1rem; padding: .7rem; background: #161724; border: 1px solid #666c86; color: inherit; }
+  button { padding: .65rem; border: 0; background: #67ddf1; color: #152433; font-weight: 700; cursor: pointer; }
+  :focus-visible { outline: 3px solid #67ddf1; outline-offset: 3px; }
+  p { min-height: 1.25em; color: #ffb0ab; margin: .8rem 0 0; }
+</style>
+<form id="access" method="post">
+  <h1>家悦K歌访问验证</h1>
+  <label for="password">服务器访问密码</label>
+  <input id="password" type="password" autocomplete="current-password" maxlength="256" required autofocus>
+  <button>进入</button>
+  <p id="message" role="alert"></p>
+</form>
+<script>
+const form = document.getElementById('access');
+const input = document.getElementById('password');
+const button = form.querySelector('button');
+const message = document.getElementById('message');
+const requested = new URLSearchParams(location.search).get('next');
+const destination = ['/tv/', '/pad/', '/m/'].includes(requested) ? requested : '/';
+
+fetch('/api/access/status', {cache: 'no-store'}).then(r => r.json()).then(status => {
+  if (status.authorized) location.replace(destination);
+}).catch(() => {});
+
+form.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  button.disabled = true;
+  message.textContent = '';
+  try {
+    const response = await fetch('/api/access/login', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({password: input.value})
+    });
+    if (response.ok) { location.replace(destination); return; }
+    const result = await response.json();
+    message.textContent = result.error || '验证失败，请重试';
+    input.select();
+  } catch (error) {
+    message.textContent = '暂时无法连接服务器，请重试';
+  } finally {
+    button.disabled = false;
+  }
+});
+</script>
+</html>

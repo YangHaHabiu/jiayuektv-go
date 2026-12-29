@@ -5,6 +5,8 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>家悦K歌 · 点歌台</title>
 <script src="/vendor/qrcode.min.js"></script>
+<script src="/access/session.js" defer></script>
+<script src="/common/catalog.js"></script>
 <style>
 :root{
   --pink:#ff4f9b;--purple:#c736f7;--cyan:#36d9f7;--orange:#ff8c42;--gold:#ffd000;--green:#3ddc84;
@@ -579,7 +581,7 @@ const EQ_PRESETS={
   diy:[0,0,0,0,0,0,0,0,0,0]
 };
 const EQ_LABELS={flat:'原声',pop:'流行',rock:'摇滚',dance:'舞曲',vocal:'人声',diy:'DIY'};
-let eqGains = (JSON.parse(localStorage.getItem('ktv_eq')||'null') || EQ_PRESETS.flat.slice());
+let eqGains = readCatalogEQ(EQ_FREQS.length);
 let eqActivePreset = '';
 // 恢复本地保存的增益：若不属于任一固定预设，视为 DIY（值以本地为准）
 (function(){
@@ -638,7 +640,7 @@ function eqApply(){
 // 远端（TV 端）切换预设：同步本地显示与选择
 function applyRemoteEq(msg){
   if(!msg.gains) return;
-  eqGains=(msg.gains||[]).map(g=>parseFloat(g)||0);
+  eqGains=normaliseCatalogEQ(msg.gains,EQ_FREQS.length);
   eqActivePreset=msg.preset||'';
   localStorage.setItem('ktv_eq', JSON.stringify(eqGains));
   if(isOpen('page-eq')){ renderEqPresets(); renderEqBands(); }
@@ -662,7 +664,11 @@ function closeQR(){ document.getElementById('qr-modal').classList.remove('show')
 // ============ 歌曲列表渲染 ============
 function renderSongsInto(el, list, emptyText){
   el.innerHTML='';
-  if(!list.length){ el.innerHTML=`<div class="mfull-empty">${emptyText||'暂无歌曲'}</div>`; return; }
+  if(!list.length){
+    el.innerHTML='<div class="mfull-empty"></div>';
+    el.firstElementChild.textContent=emptyText||'暂无歌曲';
+    return;
+  }
   const frag=document.createDocumentFragment();
   list.forEach(s=>{
     const c=document.createElement('div'); c.className='song-card';
@@ -865,14 +871,8 @@ function renderArtists(){
   const pageItems=filtArtists.slice(arPg*ARTIST_PG,(arPg+1)*ARTIST_PG);
   const frag=document.createDocumentFragment();
   pageItems.forEach((a,i)=>{
-    const c=document.createElement('div'); c.className='ag-card';
     const rowIdx=Math.floor(i/AG_COLS);
-    const avHtml=a.hasAvatar
-      ? `<img class="ag-av" src="/singer/${encodeURIComponent(a.artist)}.webp" alt="" onerror="if(this.dataset.s==='2'){this.outerHTML='<div class=&quot;ag-av&quot; style=&quot;background:${AV_COLORS[rowIdx%AV_COLORS.length]}&quot;>${esc(a.artist.charAt(0))}</div>'}else if(this.dataset.s==='1'){this.dataset.s='2';this.src='/singer/${encodeURIComponent(a.artist)}.jpg'}else{this.dataset.s='1';this.src='/singer/${encodeURIComponent(a.artist)}.png'}">`
-      : `<div class="ag-av" style="background:${AV_COLORS[rowIdx%AV_COLORS.length]}">${esc(a.artist.charAt(0))}</div>`;
-    c.innerHTML=`${avHtml}<div class="ag-name">${esc(a.artist)}</div><div class="ag-cnt">${a.count}首</div>`;
-    c.onclick=()=>openArtistSongs(a.artist);
-    frag.appendChild(c);
+    frag.appendChild(createArtistCard(a,AV_COLORS[rowIdx%AV_COLORS.length],openArtistSongs));
   });
   g.appendChild(frag);
   updateArtistPager();
@@ -914,19 +914,8 @@ async function openCategory(){
   openMPage('page-category');
 }
 function renderCategoryChips(){
-  const langMap={}, genreMap={};
-  allSongsCache.forEach(s=>{
-    const l=(s.language||'').trim(); if(l) langMap[l]=(langMap[l]||0)+1;
-    const g=(s.genre||'').trim(); if(g) genreMap[g]=(genreMap[g]||0)+1;
-  });
-  const build=(map,type,selVal)=>Object.entries(map).sort((a,b)=>b[1]-a[1]).map(([v,c])=>
-    `<div class="cat-chip${selVal===v?' sel':''}" onclick="selectCategory('${type}','${esc(v)}')">${esc(v)}<span class="cnt">${c}</span></div>`
-  ).join('');
-  const buildAll=(type,selVal)=>`<div class="cat-chip${selVal?'':' sel'}" onclick="clearCategoryDim('${type}')">全部</div>`;
-  const langBox=document.getElementById('cat-lang-list'), genreBox=document.getElementById('cat-genre-list');
-  const langKeys=Object.keys(langMap), genreKeys=Object.keys(genreMap);
-  langBox.innerHTML=langKeys.length?(buildAll('language',selLang)+build(langMap,'language',selLang)):'<div class="cat-empty-tip">曲库还没有语种信息</div>';
-  genreBox.innerHTML=genreKeys.length?(buildAll('genre',selGenre)+build(genreMap,'genre',selGenre)):'<div class="cat-empty-tip">曲库还没有风格信息</div>';
+  renderCatalogCategory(document.getElementById('cat-lang-list'),allSongsCache,'language',selLang,'曲库还没有语种信息',selectCategory,clearCategoryDim);
+  renderCatalogCategory(document.getElementById('cat-genre-list'),allSongsCache,'genre',selGenre,'曲库还没有风格信息',selectCategory,clearCategoryDim);
 }
 function selectCategory(type,value){
   if(type==='language') selLang=(selLang===value?'':value); else selGenre=(selGenre===value?'':value);
@@ -1066,9 +1055,12 @@ function renderQueue(){
       <div class="q-num">${q.status==='playing'?'♪':i+1}</div>
       <div class="q-info"><div class="q-title">${esc(q.title)}</div><div class="q-meta">${esc(q.artist||'')} · ${esc(q.nickname||'')}</div></div>
       <div style="display:flex;gap:6px">
-        ${q.status!=='playing'?`<button class="q-act top" onclick="topSong(${q.queue_id})">置顶</button>`:''}
-        <button class="q-act del" onclick="delSong(${q.queue_id})">✕</button>
+        ${q.status!=='playing'?'<button class="q-act top">置顶</button>':''}
+        <button class="q-act del">✕</button>
       </div>`;
+    const top=d.querySelector('.q-act.top');
+    if(top)top.addEventListener('click',()=>topSong(q.queue_id));
+    d.querySelector('.q-act.del').addEventListener('click',()=>delSong(q.queue_id));
     el.appendChild(d);
   });
 }

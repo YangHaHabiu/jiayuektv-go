@@ -9,8 +9,12 @@ import androidx.annotation.OptIn;
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultHttpDataSource;
 import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.ui.PlayerView;
+
+import java.util.Collections;
 
 /**
  * Media3(ExoPlayer) 播放内核 —— HLS 默认内核（直连也可用）。
@@ -28,6 +32,7 @@ public class Media3Core implements PlayerCore {
 
     private final Context context;
     private ExoPlayer player;
+    private final DefaultHttpDataSource.Factory http = new DefaultHttpDataSource.Factory();
     private Media3TrackSelector trackSelector;
     private PlayerView view;
     private Listener listener;
@@ -46,7 +51,9 @@ public class Media3Core implements PlayerCore {
     private ExoPlayer player() {
         if (player == null) {
             trackSelector = new Media3TrackSelector(context);
-            player = new ExoPlayer.Builder(context).setTrackSelector(trackSelector).build();
+            player = new ExoPlayer.Builder(context)
+                    .setMediaSourceFactory(new DefaultMediaSourceFactory(http))
+                    .setTrackSelector(trackSelector).build();
             player.setPlayWhenReady(true);
             player.addListener(new Player.Listener() {
                 @Override
@@ -92,6 +99,9 @@ public class Media3Core implements PlayerCore {
 
     @Override
     public void play(String url) {
+        String token = Api.tokenFor(url);
+        http.setDefaultRequestProperties(token.isEmpty() ? Collections.emptyMap()
+                : Collections.singletonMap("Authorization", "Bearer " + token));
         MediaItem item = new MediaItem.Builder()
                 .setUri(url)
                 .setLiveConfiguration(new MediaItem.LiveConfiguration.Builder()

@@ -25,6 +25,7 @@ import (
 	"sync"
 	"time"
 
+	"ktvhome/internal/access"
 	"ktvhome/internal/admin"
 	"ktvhome/internal/binpath"
 	"ktvhome/internal/config"
@@ -36,11 +37,12 @@ import (
 )
 
 var (
-	cfg *config.Config
-	adm *admin.Admin
-	h   *hls.HLS
-	sc  *scanner.Scanner
-	hub *ws.Hub
+	cfg  *config.Config
+	adm  *admin.Admin
+	gate *access.Gate
+	h    *hls.HLS
+	sc   *scanner.Scanner
+	hub  *ws.Hub
 
 	webDir string
 
@@ -82,13 +84,22 @@ func main() {
 	sc = &scanner.Scanner{MVDirs: cfg.MVDirs, MVNetDir: cfg.MVNetDir, RemoveHLS: h.Remove}
 	hub = ws.NewHub()
 	hub.GetQueue = queuePayload
+	clientAccess, err := access.New(cfg.DataDir)
+	if err != nil {
+		logger.Error("SERVER", "读取访问密码设置失败: "+err.Error())
+		os.Exit(1)
+	}
+	gate = clientAccess
+	gate.AdminAllowed = adm.IsAuthed
+	gate.OnChange = hub.DisconnectAll
+	hub.Authorize = gate.Allowed
 
 	mux := http.NewServeMux()
 	registerRoutes(mux)
 
 	srv := &http.Server{
 		Addr:    "0.0.0.0:" + cfg.Port,
-		Handler: mux,
+		Handler: gate.Protect(mux),
 	}
 
 	// 启动扫描挪到监听之后异步触发：端口立刻开始监听，曲库随扫描推进逐步变长，
@@ -167,6 +178,11 @@ func registerRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/admin/login", adm.Login)
 	mux.HandleFunc("POST /api/admin/logout", adm.Logout)
 	mux.HandleFunc("POST /api/admin/change-password", adm.RequireAuth(adm.ChangePassword))
+	mux.HandleFunc("GET /api/admin/access", adm.RequireAuth(gate.Settings))
+	mux.HandleFunc("PUT /api/admin/access", adm.RequireAuth(gate.Update))
+	mux.HandleFunc("GET /api/admin/access/password", adm.RequireAuth(gate.Reveal))
+	mux.HandleFunc("GET /api/access/status", gate.Status)
+	mux.HandleFunc("POST /api/access/login", gate.Login)
 
 	// ---------- 歌曲库 ----------
 	mux.HandleFunc("GET /api/songs", handleSongs)
@@ -1690,7 +1706,7 @@ func handleHLSFile(w http.ResponseWriter, r *http.Request) {
 		cacheControl = "no-store"
 	case strings.HasSuffix(file, ".ts"):
 		contentType = "video/mp2t"
-		cacheControl = "public, max-age=31536000, immutable"
+		cacheControl = "no-store"
 	}
 	serveFileWithHeaders(w, p, contentType, cacheControl)
 }

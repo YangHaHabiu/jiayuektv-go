@@ -5,6 +5,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>家悦K歌 · 点歌 & 互动</title>
+<script src="/access/session.js" defer></script>
+<script src="/common/catalog.js"></script>
 <style>
 :root{
   --bg:#08081c;--card:rgba(255,255,255,0.06);
@@ -595,7 +597,7 @@ const EQ_PRESETS={
   diy:[0,0,0,0,0,0,0,0,0,0]
 };
 const EQ_LABELS={flat:'原声',pop:'流行',rock:'摇滚',dance:'舞曲',vocal:'人声',diy:'DIY'};
-let eqGains=(JSON.parse(localStorage.getItem('ktv_eq')||'null')||EQ_PRESETS.flat.slice());
+let eqGains=readCatalogEQ(EQ_FREQS.length);
 let eqActivePreset='';
 (function(){
   const m=Object.keys(EQ_PRESETS).find(n=>JSON.stringify(EQ_PRESETS[n])===JSON.stringify(eqGains));
@@ -625,7 +627,7 @@ function eqSetBand(i,v){
 function eqApply(){localStorage.setItem('ktv_eq',JSON.stringify(eqGains));sendCtrl('eq',{gains:eqGains,preset:eqActivePreset});showToast('均衡器已应用 🎛');}
 function applyRemoteEq(msg){
   if(!msg.gains)return;
-  eqGains=(msg.gains||[]).map(g=>parseFloat(g)||0);
+  eqGains=normaliseCatalogEQ(msg.gains,EQ_FREQS.length);
   eqActivePreset=msg.preset||'';
   localStorage.setItem('ktv_eq',JSON.stringify(eqGains));
   if(document.getElementById('page-eq').classList.contains('open')){renderEqPresets();renderEqBands();}
@@ -714,11 +716,16 @@ function renderQueue(){
     row.className='q-row'+(q.status==='playing'?' playing':'');
     row.innerHTML=`
       <div class="q-num">${q.status==='playing'?'♪':i+1}</div>
-      <div class="q-info"><div class="q-title">${q.title}</div><div class="q-meta">${q.artist} · ${q.nickname}${qDurLabel(q)}</div></div>
+      <div class="q-info"><div class="q-title"></div><div class="q-meta"></div></div>
       <div class="q-acts">
-        ${q.status!=='playing'?`<button class="q-act top" onclick="topSong(${q.queue_id})">置顶</button>`:''}
-        <button class="q-act del" onclick="delSong(${q.queue_id})">✕</button>
+        ${q.status!=='playing'?'<button class="q-act top">置顶</button>':''}
+        <button class="q-act del">✕</button>
       </div>`;
+    row.querySelector('.q-title').textContent=q.title;
+    row.querySelector('.q-meta').textContent=`${q.artist} · ${q.nickname}${qDurLabel(q)}`;
+    const top=row.querySelector('.q-act.top');
+    if(top)top.addEventListener('click',()=>topSong(q.queue_id));
+    row.querySelector('.q-act.del').addEventListener('click',()=>delSong(q.queue_id));
     el.appendChild(row);
   });
 }
@@ -787,7 +794,11 @@ function renderSongPager(){
 // 「❤收藏 + ＋点歌」按钮逻辑，只是外层容器换成移动端的 el 参数。
 function renderSongsInto(el,list,emptyText){
   el.innerHTML='';
-  if(!list.length){el.innerHTML=`<div class="mfull-empty">${emptyText||'暂无歌曲'}</div>`;return;}
+  if(!list.length){
+    el.innerHTML='<div class="mfull-empty"></div>';
+    el.firstElementChild.textContent=emptyText||'暂无歌曲';
+    return;
+  }
   const frag=document.createDocumentFragment();
   list.forEach(s=>{
     const c=document.createElement('div');
@@ -795,11 +806,13 @@ function renderSongsInto(el,list,emptyText){
     const favKey='fav_'+s.id;
     const isFaved=localStorage.getItem(favKey)==='1';
     c.innerHTML=`
-      <div class="info"><div class="title">${s.title}</div><div class="artist">${s.artist||''}</div></div>
+      <div class="info"><div class="title"></div><div class="artist"></div></div>
       <div style="display:flex;gap:6px;align-items:center">
         <button class="btn-fav${isFaved?' faved':''}">❤</button>
         <button class="btn-add">＋</button>
       </div>`;
+    c.querySelector('.title').textContent=s.title;
+    c.querySelector('.artist').textContent=s.artist||'';
     c.querySelector('.btn-add').onclick=()=>addSong(s.id, s.title);
     c.querySelector('.btn-fav').onclick=()=>toggleFav(s.id, c.querySelector('.btn-fav'));
     frag.appendChild(c);
@@ -841,7 +854,6 @@ function showToast(msg){
    拼音首字母搜索/字母键盘/语种风格筛选/分页逻辑也跟 TV 端保持一致，
    只是把「遥控器方向键选中」换成移动端直接触屏点击。
    ===================================================================== */
-function esc(s){return String(s||'').replace(/'/g,"&#39;");}
 
 // ---- 拼音首字母（与 TV 端同一份映射表，保证两端搜索结果一致） ----
 const PM={"啊":"A","阿":"A","爱":"A","安":"A","暗":"A","岸":"A","昂":"A","傲":"A","澳":"A","哎":"A","唉":"A","挨":"A","艾":"A","按":"A","案":"A","把":"B","八":"B","吧":"B","白":"B","百":"B","拜":"B","班":"B","伴":"B","半":"B","帮":"B","包":"B","宝":"B","保":"B","报":"B","爸":"B","背":"B","被":"B","本":"B","比":"B","彼":"B","别":"B","变":"B","冰":"B","病":"B","步":"B","布":"B","不":"B","波":"B","博":"B","奔":"B","笔":"B","标":"B","才":"C","唱":"C","超":"C","沉":"C","成":"C","城":"C","出":"C","春":"C","层":"C","灿":"C","参":"C","差":"C","残":"C","草":"C","彩":"C","仓":"C","曾":"C","丛":"C","此":"C","词":"C","从":"C","存":"C","长":"C","称":"C","初":"C","创":"C","除":"C","曹":"C","采":"C","大":"D","当":"D","道":"D","地":"D","第":"D","懂":"D","多":"D","断":"D","带":"D","动":"D","等":"D","的":"D","登":"D","都":"D","对":"D","独":"D","淡":"D","蝶":"D","跌":"D","灯":"D","点":"D","额":"E","而":"E","恩":"E","鹅":"E","呢":"E","俄":"E","发":"F","飞":"F","分":"F","风":"F","父":"F","复":"F","放":"F","方":"F","烦":"F","飘":"F","奋":"F","赴":"F","费":"F","封":"F","丰":"F","富":"F","感":"G","高":"G","个":"G","给":"G","更":"G","光":"G","归":"G","过":"G","国":"G","跟":"G","共":"G","孤":"G","挂":"G","贵":"G","滚":"G","干":"G","刚":"G","格":"G","歌":"G","还":"H","海":"H","好":"H","和":"H","后":"H","花":"H","回":"H","害":"H","恨":"H","红":"H","很":"H","含":"H","欢":"H","黄":"H","喉":"H","呼":"H","怀":"H","家":"J","见":"J","今":"J","经":"J","就":"J","记":"J","旧":"J","解":"J","几":"J","敬":"J","降":"J","吉":"J","将":"J","进":"J","静":"J","角":"J","坚":"J","开":"K","看":"K","哭":"K","快":"K","苦":"K","靠":"K","空":"K","可":"K","跨":"K","来":"L","浪":"L","老":"L","乐":"L","了":"L","里":"L","留":"L","落":"L","泪":"L","蓝":"L","凉":"L","恋":"L","路":"L","旅":"L","懒":"L","没":"M","明":"M","梦":"M","面":"M","迷":"M","美":"M","满":"M","慢":"M","么":"M","莫":"M","那":"N","年":"N","你":"N","难":"N","念":"N","南":"N","哪":"N","哦":"O","噢":"O","欧":"O","旁":"P","漂":"P","平":"P","片":"P","起":"Q","前":"Q","千":"Q","情":"Q","轻":"Q","去":"Q","求":"Q","亲":"Q","其":"Q","切":"Q","然":"R","让":"R","热":"R","人":"R","忍":"R","柔":"R","三":"S","伤":"S","上":"S","少":"S","失":"S","说":"S","随":"S","生":"S","声":"S","思":"S","是":"S","岁":"S","太":"T","特":"T","天":"T","听":"T","同":"T","头":"T","痛":"T","万":"W","为":"W","我":"W","无":"W","往":"W","忘":"W","晚":"W","想":"X","象":"X","小":"X","心":"X","星":"X","现":"X","希":"X","寻":"X","也":"Y","一":"Y","已":"Y","忆":"Y","因":"Y","用":"Y","又":"Y","有":"Y","眼":"Y","烟":"Y","要":"Y","云":"Y","以":"Y","遥":"Y","夜":"Y","鱼":"Y","再":"Z","在":"Z","找":"Z","真":"Z","中":"Z","走":"Z","总":"Z","紫":"Z","知":"Z","赵":"Z","张":"Z","郑":"Z","周":"Z","庄":"Z","怎":"Z","醉":"Z"};
@@ -975,14 +987,8 @@ function renderArtists(){
   const pageItems=filtArtists.slice(arPg*ARTIST_PG,(arPg+1)*ARTIST_PG);
   const frag=document.createDocumentFragment();
   pageItems.forEach((a,i)=>{
-    const c=document.createElement('div');c.className='ag-card';
     const rowIdx=Math.floor(i/AG_COLS);
-    const avHtml=a.hasAvatar
-      ? `<img class="ag-av" src="/singer/${encodeURIComponent(a.artist)}.webp" alt="" onerror="if(this.dataset.s==='2'){this.outerHTML='<div class=&quot;ag-av&quot; style=&quot;background:${AV_COLORS[rowIdx%AV_COLORS.length]}&quot;>${a.artist.charAt(0)}</div>'}else if(this.dataset.s==='1'){this.dataset.s='2';this.src='/singer/${encodeURIComponent(a.artist)}.jpg'}else{this.dataset.s='1';this.src='/singer/${encodeURIComponent(a.artist)}.png'}">`
-      : `<div class="ag-av" style="background:${AV_COLORS[rowIdx%AV_COLORS.length]}">${a.artist.charAt(0)}</div>`;
-    c.innerHTML=`${avHtml}<div class="ag-name">${a.artist}</div><div class="ag-cnt">${a.count}首</div>`;
-    c.onclick=()=>openArtistSongs(a.artist);
-    frag.appendChild(c);
+    frag.appendChild(createArtistCard(a,AV_COLORS[rowIdx%AV_COLORS.length],openArtistSongs));
   });
   g.appendChild(frag);
   updateArtistPager();
@@ -1025,19 +1031,8 @@ async function openCategory(){
   openMPage('page-category');
 }
 function renderCategoryChips(){
-  const langMap={},genreMap={};
-  allSongsCache.forEach(s=>{
-    const l=(s.language||'').trim();if(l)langMap[l]=(langMap[l]||0)+1;
-    const g=(s.genre||'').trim();if(g)genreMap[g]=(genreMap[g]||0)+1;
-  });
-  const build=(map,type,selVal)=>Object.entries(map).sort((a,b)=>b[1]-a[1]).map(([v,c])=>
-    `<div class="cat-chip${selVal===v?' sel':''}" onclick="selectCategory('${type}','${esc(v)}')">${esc(v)}<span class="cnt">${c}</span></div>`
-  ).join('');
-  const buildAll=(type,selVal)=>`<div class="cat-chip${selVal?'':' sel'}" onclick="clearCategoryDim('${type}')">全部</div>`;
-  const langBox=document.getElementById('cat-lang-list'),genreBox=document.getElementById('cat-genre-list');
-  const langKeys=Object.keys(langMap),genreKeys=Object.keys(genreMap);
-  langBox.innerHTML=langKeys.length?(buildAll('language',selLang)+build(langMap,'language',selLang)):'<div class="cat-empty-tip">曲库还没有语种信息</div>';
-  genreBox.innerHTML=genreKeys.length?(buildAll('genre',selGenre)+build(genreMap,'genre',selGenre)):'<div class="cat-empty-tip">曲库还没有风格信息</div>';
+  renderCatalogCategory(document.getElementById('cat-lang-list'),allSongsCache,'language',selLang,'曲库还没有语种信息',selectCategory,clearCategoryDim);
+  renderCatalogCategory(document.getElementById('cat-genre-list'),allSongsCache,'genre',selGenre,'曲库还没有风格信息',selectCategory,clearCategoryDim);
 }
 function selectCategory(type,value){
   if(type==='language')selLang=(selLang===value?'':value);else selGenre=(selGenre===value?'':value);
@@ -1085,7 +1080,9 @@ async function openCharts(){
   songs.forEach((s,i)=>{
     const d=document.createElement('div');d.className='chart-row';
     const rk=i===0?'🥇':i===1?'🥈':i===2?'🥉':`${i+1}`;
-    d.innerHTML=`<div class="ck ${i<3?'r'+(i+1):''}">${rk}</div><div class="chart-info"><div class="ct">${s.title}</div><div class="cm">${s.artist||'未知歌手'}</div></div><button class="btn-add">＋</button>`;
+    d.innerHTML=`<div class="ck ${i<3?'r'+(i+1):''}">${rk}</div><div class="chart-info"><div class="ct"></div><div class="cm"></div></div><button class="btn-add">＋</button>`;
+    d.querySelector('.ct').textContent=s.title;
+    d.querySelector('.cm').textContent=s.artist||'未知歌手';
     d.querySelector('.btn-add').onclick=()=>addSong(s.id,s.title);
     el.appendChild(d);
   });
@@ -1154,7 +1151,10 @@ function renderNewest(){
   el.innerHTML='';
   songs.forEach((s,i)=>{
     const d=document.createElement('div');d.className='chart-row';
-    d.innerHTML=`<div class="ck">${newestPg*NEWEST_PG+i+1}</div><div class="chart-info"><div class="ct">${s.title}</div><div class="cm">${s.artist||'未知歌手'}</div></div><span class="cp">${[s.language,s.genre].filter(Boolean).join(' · ')||'—'}</span><button class="btn-add">＋</button>`;
+    d.innerHTML=`<div class="ck">${newestPg*NEWEST_PG+i+1}</div><div class="chart-info"><div class="ct"></div><div class="cm"></div></div><span class="cp"></span><button class="btn-add">＋</button>`;
+    d.querySelector('.ct').textContent=s.title;
+    d.querySelector('.cm').textContent=s.artist||'未知歌手';
+    d.querySelector('.cp').textContent=[s.language,s.genre].filter(Boolean).join(' · ')||'—';
     d.querySelector('.btn-add').onclick=()=>addSong(s.id,s.title);
     el.appendChild(d);
   });

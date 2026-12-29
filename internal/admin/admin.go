@@ -9,8 +9,12 @@ import (
 	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
+	"time"
 
 	"ktvhome/internal/db"
 	"ktvhome/internal/logger"
@@ -19,18 +23,26 @@ import (
 const (
 	AdminPasswordKey   = "admin_password_hash"
 	AdminSessionCookie = "ktv_admin_session"
+	httpsSessionCookie = "__Host-ktv_admin_session"
 	sessionMaxAgeSecs  = 7 * 24 * 60 * 60
 	minPasswordLen     = 4
+	loginWindow        = time.Minute
+	loginLimitPerPeer  = 8
+	loginLimitTotal    = 60
 )
 
 // Admin 持有内存会话集合，方法并发安全。
 type Admin struct {
 	mu       sync.Mutex
-	sessions map[string]struct{}
+	sessions map[string]bool // Whether this session was issued for HTTPS.
+
+	loginWindowStart time.Time
+	loginByPeer      map[string]int
+	loginTotal       int
 }
 
 func New() *Admin {
-	return &Admin{sessions: make(map[string]struct{})}
+	return &Admin{sessions: make(map[string]bool)}
 }
 
 func sha256Hex(text string) string {
@@ -67,7 +79,8 @@ func (a *Admin) setPasswordHash(hash string) error {
 
 // TokenFromRequest 从请求 Cookie 中取出会话 token。
 func (a *Admin) TokenFromRequest(r *http.Request) string {
-	c, err := r.Cookie(AdminSessionCookie)
+	name, _ := sessionCookie(r)
+	c, err := r.Cookie(name)
 	if err != nil {
 		return ""
 	}
@@ -82,8 +95,9 @@ func (a *Admin) IsAuthed(r *http.Request) bool {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	_, ok := a.sessions[token]
-	return ok
+	secure, ok := a.sessions[token]
+	_, requestSecure := sessionCookie(r)
+	return ok && secure == requestSecure
 }
 
 // RequireAuth 是保护管理操作（编辑/删除歌曲、改密码）的中间件。
@@ -97,31 +111,42 @@ func (a *Admin) RequireAuth(next http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (a *Admin) startSession(w http.ResponseWriter) string {
+func sessionCookie(r *http.Request) (string, bool) {
+	// The HTTPS reverse proxy must replace X-Forwarded-Proto with the client scheme.
+	if r.TLS != nil || strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Forwarded-Proto")), "https") {
+		return httpsSessionCookie, true
+	}
+	return AdminSessionCookie, false
+}
+
+func (a *Admin) startSession(w http.ResponseWriter, r *http.Request) {
 	buf := make([]byte, 24)
 	_, _ = rand.Read(buf)
 	token := hex.EncodeToString(buf)
+	name, secure := sessionCookie(r)
 	a.mu.Lock()
-	a.sessions[token] = struct{}{}
+	a.sessions[token] = secure
 	a.mu.Unlock()
 
 	http.SetCookie(w, &http.Cookie{
-		Name:     AdminSessionCookie,
+		Name:     name,
 		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   sessionMaxAgeSecs,
 	})
-	return token
 }
 
-func clearSessionCookie(w http.ResponseWriter) {
+func clearSessionCookie(w http.ResponseWriter, r *http.Request) {
+	name, secure := sessionCookie(r)
 	http.SetCookie(w, &http.Cookie{
-		Name:     AdminSessionCookie,
+		Name:     name,
 		Value:    "",
 		Path:     "/",
 		HttpOnly: true,
+		Secure:   secure,
 		SameSite: http.SameSiteLaxMode,
 		MaxAge:   -1,
 	})
@@ -178,13 +203,23 @@ func (a *Admin) Setup(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "保存失败"})
 		return
 	}
-	a.startSession(w)
+	a.startSession(w, r)
 	logger.Info("ADMIN", "首次设置曲库管理密码成功")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
 // Login 对应 POST /api/admin/login。
 func (a *Admin) Login(w http.ResponseWriter, r *http.Request) {
+	peer, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		peer = r.RemoteAddr
+	}
+	window, retryAfter := a.reserveLogin(peer, time.Now())
+	if retryAfter > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(int((retryAfter+time.Second-1)/time.Second)))
+		writeJSON(w, http.StatusTooManyRequests, map[string]string{"error": "管理员登录尝试次数过多，请稍后再试"})
+		return
+	}
 	stored, ok := a.getPasswordHash()
 	if !ok {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "尚未设置管理员密码，请先设置"})
@@ -193,27 +228,62 @@ func (a *Admin) Login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Password string `json:"password"`
 	}
-	_ = json.NewDecoder(r.Body).Decode(&body)
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "无效的登录请求"})
+		return
+	}
 	inputHash := sha256Hex(body.Password)
 	if !hashesMatch(inputHash, stored) {
 		logger.Warn("ADMIN", "曲库管理登录失败：密码错误")
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "密码错误"})
 		return
 	}
-	a.startSession(w)
+	a.finishSuccessfulLogin(peer, window)
+	a.startSession(w, r)
 	logger.Info("ADMIN", "曲库管理登录成功")
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
+}
+
+func (a *Admin) reserveLogin(peer string, now time.Time) (time.Time, time.Duration) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if now.Sub(a.loginWindowStart) >= loginWindow {
+		a.loginWindowStart = now
+		a.loginByPeer = make(map[string]int)
+		a.loginTotal = 0
+	}
+	if a.loginByPeer[peer] >= loginLimitPerPeer || a.loginTotal >= loginLimitTotal {
+		return a.loginWindowStart, loginWindow - now.Sub(a.loginWindowStart)
+	}
+	a.loginByPeer[peer]++
+	a.loginTotal++
+	return a.loginWindowStart, 0
+}
+
+func (a *Admin) finishSuccessfulLogin(peer string, window time.Time) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if window.Equal(a.loginWindowStart) {
+		a.loginByPeer[peer]--
+		a.loginTotal--
+		if a.loginByPeer[peer] == 0 {
+			delete(a.loginByPeer, peer)
+		}
+	}
 }
 
 // Logout 对应 POST /api/admin/logout。
 func (a *Admin) Logout(w http.ResponseWriter, r *http.Request) {
 	token := a.TokenFromRequest(r)
 	if token != "" {
+		_, secure := sessionCookie(r)
 		a.mu.Lock()
-		delete(a.sessions, token)
+		if issuedSecure, ok := a.sessions[token]; ok && issuedSecure == secure {
+			delete(a.sessions, token)
+		}
 		a.mu.Unlock()
 	}
-	clearSessionCookie(w)
+	clearSessionCookie(w, r)
 	writeJSON(w, http.StatusOK, map[string]bool{"ok": true})
 }
 
@@ -247,9 +317,10 @@ func (a *Admin) ChangePassword(w http.ResponseWriter, r *http.Request) {
 	// 安全起见，使其它所有已登录 session 失效，仅保留当前会话。
 	token := a.TokenFromRequest(r)
 	a.mu.Lock()
-	a.sessions = make(map[string]struct{})
-	if token != "" {
-		a.sessions[token] = struct{}{}
+	secure, ok := a.sessions[token]
+	a.sessions = make(map[string]bool)
+	if ok {
+		a.sessions[token] = secure
 	}
 	a.mu.Unlock()
 

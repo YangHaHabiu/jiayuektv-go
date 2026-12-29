@@ -22,10 +22,7 @@ import (
 )
 
 // Upgrader 升级 HTTP 连接为 WebSocket。
-var Upgrader = websocket.Upgrader{
-	// 局域网应用，不做跨域来源校验。
-	CheckOrigin: func(r *http.Request) bool { return true },
-}
+var Upgrader = websocket.Upgrader{}
 
 const (
 	// sendBufSize 每连接发送队列容量（条）。
@@ -49,7 +46,8 @@ type Hub struct {
 	clients map[*client]struct{}
 
 	// GetQueue 返回当前队列 JSON 负载（由 main 注入，避免循环依赖）。
-	GetQueue func() []byte
+	GetQueue  func() []byte
+	Authorize func(*http.Request) bool
 }
 
 func NewHub() *Hub {
@@ -66,6 +64,11 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request) {
 	c := &client{conn: conn, send: make(chan []byte, sendBufSize)}
 
 	h.mu.Lock()
+	if h.Authorize != nil && !h.Authorize(r) {
+		h.mu.Unlock()
+		_ = conn.Close()
+		return
+	}
 	h.clients[c] = struct{}{}
 	h.mu.Unlock()
 	defer func() {
@@ -87,18 +90,22 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
+		defer c.conn.Close()
 		ticker := time.NewTicker(pingInterval)
 		defer ticker.Stop()
 		for {
 			select {
 			case msg, ok := <-c.send:
-				if !ok {
+				if !ok || (h.Authorize != nil && !h.Authorize(r)) {
 					return
 				}
 				if err := c.conn.WriteMessage(websocket.TextMessage, msg); err != nil {
 					return
 				}
 			case <-ticker.C:
+				if h.Authorize != nil && !h.Authorize(r) {
+					return
+				}
 				if err := c.conn.WriteMessage(websocket.PingMessage, nil); err != nil {
 					return
 				}
@@ -113,7 +120,7 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request) {
 	})
 	for {
 		_, msg, err := conn.ReadMessage()
-		if err != nil {
+		if err != nil || (h.Authorize != nil && !h.Authorize(r)) {
 			return
 		}
 		var p map[string]any
@@ -124,6 +131,15 @@ func (h *Hub) Handle(w http.ResponseWriter, r *http.Request) {
 		case "control", "state", "progress", "effect":
 			h.Broadcast(msg)
 		}
+	}
+}
+
+// DisconnectAll makes clients reauthenticate after a password change.
+func (h *Hub) DisconnectAll() {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for c := range h.clients {
+		_ = c.conn.Close()
 	}
 }
 

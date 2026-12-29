@@ -39,7 +39,8 @@ public class CtrlWS {
 
     private static final long RECONNECT_DELAY_MS = 3000;
 
-    private final OkHttpClient client = new OkHttpClient();
+    private final OkHttpClient client = new OkHttpClient.Builder()
+            .followRedirects(false).followSslRedirects(false).build();
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final ExecutorService exec = Executors.newSingleThreadExecutor();
     private final Listener listener;
@@ -59,11 +60,14 @@ public class CtrlWS {
     }
 
     private void doConnect() {
-        String base = Api.base;
+        String base = Api.base();
         if (stopped || base.isEmpty()) return;
         try {
             String wsUrl = base.replaceFirst("^http", "ws") + "/ws";
-            Request req = new Request.Builder().url(wsUrl).build();
+            Request.Builder builder = new Request.Builder().url(wsUrl);
+            String token = Api.tokenFor(base + "/ws");
+            if (!token.isEmpty()) builder.header("Authorization", "Bearer " + token);
+            Request req = builder.build();
             socket = client.newWebSocket(req, new WebSocketListener() {
                 @Override
                 public void onOpen(WebSocket webSocket, Response response) {
@@ -123,6 +127,7 @@ public class CtrlWS {
 
     /** 停止并关闭连接（退出或更换服务器时）。 */
     public void close() {
+        if (stopped) return;
         stopped = true;
         ui.removeCallbacksAndMessages(null);
         exec.execute(() -> {
@@ -135,6 +140,7 @@ public class CtrlWS {
                 }
             }
         });
+        exec.shutdown();
     }
 
     /** 向服务端发送消息（上报播放状态等；未连接时静默丢弃）。 */

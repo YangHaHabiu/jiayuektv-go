@@ -6,6 +6,7 @@
 <title>家悦K歌 · 播放端</title>
 <script src="/vendor/hls.min.js"></script>
 <script src="/vendor/qrcode.min.js"></script>
+<script src="/access/session.js" defer></script>
 <style>
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%;overflow:hidden}
@@ -451,11 +452,15 @@ function renderQueue(){
     const ops=q.status==='playing'
       ?''
       :`<div class="qops">
-          <button class="qop" title="置顶" onclick="queueTop(${q.queue_id},event)">⬆</button>
-          <button class="qop del" title="删除" onclick="queueDel(${q.queue_id},event)">✕</button>
+          <button class="qop top" title="置顶">⬆</button>
+          <button class="qop del" title="删除">✕</button>
         </div>`;
     d.innerHTML=`<div class="qn">${q.status==='playing'?'♪':i+1}</div>
       <div class="qi"><div class="qt">${esc(q.title)}</div><div class="qm">${esc(q.artist||'')} · ${esc(q.nickname||'')}</div></div>${ops}`;
+    if(ops){
+      d.querySelector('.qop.top').addEventListener('click',event=>queueTop(q.queue_id,event));
+      d.querySelector('.qop.del').addEventListener('click',event=>queueDel(q.queue_id,event));
+    }
     list.appendChild(d);
   });
   list.scrollTop=list.scrollHeight;
@@ -534,10 +539,11 @@ function playSfxFile(name){
     tryNext();
   });
 }
+const effectLabels={cheer:'欢呼',applause:'鼓掌',scream:'尖叫',whistle:'口哨',boo:'喝倒彩',encore:'再来一首'};
 async function playEffect(name,by){
+  if(typeof name!=='string'||!Object.prototype.hasOwnProperty.call(effectLabels,name))return;
   const ctx=getAudioCtx(); if(!ctx) return;
-  const label={cheer:'欢呼',applause:'鼓掌',scream:'尖叫',whistle:'口哨',boo:'喝倒彩',encore:'再来一首'}[name]||name;
-  showEffectToast(by||'匿名歌手',label);
+  showEffectToast(typeof by==='string'&&by?by:'匿名歌手',effectLabels[name]);
   const ok=await ensureAudio();
   if(!ok){
     // 浏览器自动播放限制拦截了音效：提示用户在大屏上点一次屏幕/遥控OK键即可开启
@@ -622,7 +628,7 @@ async function playEffect(name,by){
 function showEffectToast(by,label){
   let el=document.getElementById('effect-toast');
   if(!el){ el=document.createElement('div'); el.id='effect-toast'; document.body.appendChild(el); }
-  el.innerHTML=`🎉 ${by} · ${label}`;
+  el.textContent=`🎉 ${by} · ${label}`;
   el.classList.remove('show'); void el.offsetWidth; el.classList.add('show');
   clearTimeout(el._tm); el._tm=setTimeout(()=>el.classList.remove('show'),2600);
 }

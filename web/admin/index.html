@@ -59,6 +59,17 @@ select option{color:#000}
 .welcome-bar input{flex:1;min-width:220px;background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.1);
   border-radius:10px;padding:8px 12px;color:#fff;font-size:14px;outline:none}
 .welcome-bar input:focus{border-color:rgba(199,54,247,.6)}
+.welcome-bar input[type="checkbox"]{min-width:0;vertical-align:middle}
+.access-password-field{position:relative;flex:1;min-width:min(220px,100%)}
+.welcome-bar .access-password-field input{box-sizing:border-box;width:100%;min-width:0;padding-right:46px}
+.access-password-field input::-ms-reveal{display:none}
+.access-password-eye{position:absolute;top:50%;right:4px;transform:translateY(-50%);width:38px;height:32px;
+  display:grid;place-items:center;border:0;border-radius:7px;background:transparent;color:var(--sub);cursor:pointer}
+.access-password-eye:not(:disabled):hover{color:#fff;background:rgba(255,255,255,.08)}
+.access-password-eye:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.access-password-eye:disabled{opacity:.45;cursor:default}
+.access-password-eye .eye-off,.access-password-eye[aria-pressed="true"] .eye-on{display:none}
+.access-password-eye[aria-pressed="true"] .eye-off{display:block}
 .welcome-bar .wl-hint{font-size:11px;color:#8a8aad;white-space:nowrap}
 .table-wrap{overflow-x:auto;border-radius:14px;border:1px solid rgba(255,255,255,.06)}
 .song-table{width:100%;border-collapse:collapse;background:var(--card)}
@@ -250,6 +261,23 @@ select option{color:#000}
     <span class="wl-hint">TV 顶部滚动条先播歌曲信息，再接这条欢迎语</span>
   </div>
 
+  <form class="welcome-bar" id="client-access-form">
+    <label class="wl"><input id="client-access-enabled" type="checkbox"> 客户端访问密码</label>
+    <div class="access-password-field">
+      <input id="client-access-password" type="password" autocomplete="new-password" maxlength="256" aria-label="客户端访问密码" placeholder="至少 12 个字符">
+      <button type="button" class="access-password-eye" id="client-access-reveal" aria-controls="client-access-password" aria-label="显示密码" aria-pressed="false" title="显示密码" disabled>
+        <svg class="eye-on" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"/><circle cx="12" cy="12" r="2.6"/>
+        </svg>
+        <svg class="eye-off" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+          <path d="M10 6.2A10 10 0 0 1 12 6c6.4 0 10 6 10 6a17 17 0 0 1-3.2 3.5M15 17.6a10 10 0 0 1-3 .4c-6.4 0-10-6-10-6a16 16 0 0 1 4-4.2M3 3l18 18"/>
+        </svg>
+      </button>
+    </div>
+    <button class="hbtn primary" id="client-access-save" disabled>保存</button>
+    <span class="wl-hint" id="client-access-hint" role="status">用于安卓 TV 和网页点歌端</span>
+  </form>
+
   <div class="toolbar">
     <div class="search-box">
       <span>🔍</span>
@@ -412,6 +440,8 @@ async function checkSession(){
   }catch(e){ showLogin(); }
 }
 function showLogin(){
+  accessPassword.value = '';
+  hideAccessPassword();
   document.getElementById('login-overlay').classList.remove('hidden');
   document.getElementById('setup-box').classList.add('hidden');
   document.getElementById('login-box').classList.remove('hidden');
@@ -482,9 +512,112 @@ async function loadAll(){
   document.getElementById('s-total').textContent = stats.songCount;
   document.getElementById('s-queue').textContent = stats.queueCount;
   document.getElementById('s-plays').textContent = stats.totalPlays ?? '—';
-  await Promise.all([loadPresets(), loadLibraries(), loadWelcome()]);
+  await Promise.all([loadPresets(), loadLibraries(), loadWelcome(), loadAccessSettings()]);
   await refreshList();
 }
+
+const accessForm = document.getElementById('client-access-form');
+const accessEnabled = document.getElementById('client-access-enabled');
+const accessPassword = document.getElementById('client-access-password');
+const accessSave = document.getElementById('client-access-save');
+const accessHint = document.getElementById('client-access-hint');
+const accessReveal = document.getElementById('client-access-reveal');
+let savedAccessEnabled = false;
+let canRevealSaved = false;
+let showingSaved = false;
+let revealPending = false;
+let revealRequest = 0;
+
+function updateAccessEye(visible) {
+  accessPassword.type = visible ? 'text' : 'password';
+  accessReveal.title = visible ? '隐藏密码' : '显示密码';
+  accessReveal.setAttribute('aria-pressed', String(visible));
+  accessReveal.disabled = revealPending || (!canRevealSaved && !accessPassword.value);
+}
+
+function hideAccessPassword() {
+  revealRequest++;
+  if (showingSaved) accessPassword.value = '';
+  showingSaved = false;
+  updateAccessEye(false);
+}
+
+function showAccessSettings({enabled, canReveal}) {
+  savedAccessEnabled = enabled;
+  canRevealSaved = canReveal;
+  accessEnabled.checked = enabled;
+  accessPassword.value = '';
+  hideAccessPassword();
+  accessPassword.placeholder = canReveal ? '••••••••••••' : enabled ? '留空保留现有密码' : '至少 12 个字符';
+  accessHint.textContent = !enabled ? '已关闭，开启后点歌端须验证'
+    : canReveal ? '已开启，改密会让所有设备重新验证' : '重新输入并保存一次后，即可查看已保存的密码';
+}
+
+async function loadAccessSettings() {
+  accessSave.disabled = true;
+  try {
+    const response = await fetch('/api/admin/access');
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) throw new Error();
+    showAccessSettings(await response.json());
+    accessSave.disabled = false;
+  } catch (error) {
+    accessHint.textContent = '读取访问设置失败';
+  }
+}
+
+accessForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  if (!accessEnabled.checked && savedAccessEnabled && !confirm('关闭访问验证后，任何能访问服务器的人都可以进入点歌端。继续关闭？')) {
+    accessEnabled.checked = true;
+    return;
+  }
+  accessSave.disabled = true;
+  try {
+    const response = await fetch('/api/admin/access', {
+      method: 'PUT', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({enabled: accessEnabled.checked, password: showingSaved ? '' : accessPassword.value})
+    });
+    if (response.status === 401) { showLogin(); return; }
+    const data = await response.json();
+    if (!response.ok) { accessHint.textContent = data.error || '保存失败'; return; }
+    showAccessSettings(data);
+    toast('客户端访问设置已保存');
+  } catch (error) {
+    accessHint.textContent = '保存失败，请重试';
+  } finally {
+    accessSave.disabled = false;
+  }
+});
+
+accessPassword.addEventListener('input', () => {
+  revealRequest++;
+  showingSaved = false;
+  updateAccessEye(accessPassword.type === 'text');
+});
+
+accessReveal.addEventListener('click', async () => {
+  if (accessPassword.type === 'text') { hideAccessPassword(); return; }
+  if (accessPassword.value) { updateAccessEye(true); return; }
+  const request = ++revealRequest;
+  revealPending = true;
+  updateAccessEye(false);
+  try {
+    const response = await fetch('/api/admin/access/password', {cache: 'no-store'});
+    const data = await response.json();
+    if (request !== revealRequest) return;
+    if (response.status === 401) { showLogin(); return; }
+    if (!response.ok) { accessHint.textContent = data.error || '读取密码失败'; return; }
+    accessPassword.value = data.password;
+    showingSaved = true;
+    updateAccessEye(true);
+  } catch (error) {
+    if (request === revealRequest) accessHint.textContent = '读取密码失败';
+  } finally {
+    revealPending = false;
+    updateAccessEye(accessPassword.type === 'text');
+  }
+});
 async function loadWelcome(){
   try{
     const d = await fetch('/api/welcome').then(r=>r.json());
@@ -570,7 +703,7 @@ function fieldSelectHtml(song, field){
   const optHtml = `<option value=""${value ? '' : ' selected'}>${value ? '' : '点击选择'}</option>` +
     options.map(v => `<option value="${esc(v)}"${v === value ? ' selected' : ''}>${esc(v)}</option>`).join('');
   const emptyCls = value ? '' : ' field-select-empty';
-  return `<select class="field-select${emptyCls}" onchange="updateField(${song.id},'${field}',this.value)">${optHtml}</select>`;
+  return `<select class="field-select${emptyCls}" data-field="${field}">${optHtml}</select>`;
 }
 function trackIconHtml(song){
   const t = song.audio_tracks;
@@ -589,20 +722,26 @@ function render(list){
     const tr = document.createElement('tr');
     tr.dataset.id = s.id;
     tr.innerHTML = `
-      <td><input type="checkbox" class="row-check" ${selectedIds.has(s.id)?'checked':''} onchange="toggleSelect(${s.id},this.checked)"></td>
+      <td><input type="checkbox" class="row-check" ${selectedIds.has(s.id)?'checked':''}></td>
       <td style="color:var(--sub);font-size:12px">${startIndex+i+1}</td>
       <td class="title-cell">${esc(s.title)}</td>
       <td>${artistChipsHtml(s.artist)}</td>
       <td>${fieldSelectHtml(s,'language')}</td>
       <td>${fieldSelectHtml(s,'genre')}</td>
       <td>${trackIconHtml(s)}</td>
-      <td class="count-cell">${s.play_count}</td>
+      <td class="count-cell">${esc(s.play_count)}</td>
       <td>
         <div class="row-acts">
-          <button class="act-btn act-edit" onclick="openEdit(${s.id})">编辑</button>
-          <button class="act-btn act-del" onclick="delSong(${s.id},this)">删除</button>
+          <button class="act-btn act-edit">编辑</button>
+          <button class="act-btn act-del">删除</button>
         </div>
       </td>`;
+    tr.querySelector('.row-check').addEventListener('change',event=>toggleSelect(s.id,event.currentTarget.checked));
+    tr.querySelectorAll('.field-select').forEach(select=>{
+      select.addEventListener('change',()=>updateField(s.id,select.dataset.field,select.value));
+    });
+    tr.querySelector('.act-edit').addEventListener('click',()=>openEdit(s.id));
+    tr.querySelector('.act-del').addEventListener('click',event=>delSong(s.id,event.currentTarget));
     tbody.appendChild(tr);
   });
   updateSelectionUI();
@@ -838,10 +977,27 @@ async function selectAllFiltered(){
   }catch(e){ toast('请求失败，请检查网络'); }
 }
 function renderPresetChips(){
-  const build = (list, type) => list.map(v=>
-    `<span class="preset-chip" onclick="pickPreset('${type}','${esc(v)}')">${esc(v)} <span class="del" onclick="event.stopPropagation();deletePreset('${type}','${esc(v)}')">✕</span></span>`).join('');
-  document.getElementById('lang-preset-chips').innerHTML = build(presets.languages || [], 'language');
-  document.getElementById('genre-preset-chips').innerHTML = build(presets.genres || [], 'genre');
+  const render = (id, values, type) => {
+    const box = document.getElementById(id);
+    box.textContent = '';
+    values.forEach(value=>{
+      const chip = document.createElement('span');
+      chip.className = 'preset-chip';
+      chip.textContent = value + ' ';
+      chip.addEventListener('click',()=>pickPreset(type,value));
+      const remove = document.createElement('span');
+      remove.className = 'del';
+      remove.textContent = '✕';
+      remove.addEventListener('click',event=>{
+        event.stopPropagation();
+        deletePreset(type,value);
+      });
+      chip.appendChild(remove);
+      box.appendChild(chip);
+    });
+  };
+  render('lang-preset-chips',presets.languages || [],'language');
+  render('genre-preset-chips',presets.genres || [],'genre');
 }
 function pickPreset(type, value){
   const selId = type === 'language' ? 'batch-lang-select' : 'batch-genre-select';
