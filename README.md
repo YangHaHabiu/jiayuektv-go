@@ -66,7 +66,7 @@
 ```yaml
 services:
   jiayue-ktv:
-    image: ccr.ccs.tencentyun.com/yanghaha/jiayuektv-go:2026.12.29
+    image: ccr.ccs.tencentyun.com/yanghaha/jiayuektv-go:v1
     restart: unless-stopped
     ports:
       - "8086:8080"
