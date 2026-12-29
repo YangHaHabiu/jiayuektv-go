@@ -33,6 +33,9 @@ Rewrite 'com\chuanwen\jiayuektv\SettingsActivity.smali' {
     $out=InsertOnce $src '    iput-object v7, v0, Lcom/chuanwen/jiayuektv/SettingsActivity;->J:Landroid/widget/EditText;' @'
     invoke-static {v0, v7}, Lcom/chuanwen/jiayuektv/patch/AccessPatch;->addPassword(Landroid/app/Activity;Landroid/widget/EditText;)V
 '@
+    $out=InsertOnce $out '    iput-object v7, v0, Lcom/chuanwen/jiayuektv/SettingsActivity;->L:Landroid/widget/Button;' @'
+    invoke-static {v0, v7}, Lcom/chuanwen/jiayuektv/patch/AccessPatch;->addEnterButton(Landroid/app/Activity;Landroid/widget/Button;)V
+'@
     SwapBlock $out '    const-string v11, "https://"' '    invoke-virtual {v7, v11, v10}, Ljava/lang/String;->replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;' '    .line 244' @'
     invoke-static {v0, v7}, Lcom/chuanwen/jiayuektv/patch/AccessPatch;->preserveHttps(Landroid/app/Activity;Ljava/lang/String;)Ljava/lang/String;
     move-result-object v7
@@ -66,6 +69,9 @@ Rewrite 'q1.1\y.smali' {
 }
 Rewrite 'q1.1\E.smali' {
     param($src)
+    $src=InsertOnce $src '    invoke-virtual {v0}, Lcom/chuanwen/jiayuektv/SettingsActivity;->x()V' @'
+    invoke-static {v0}, Lcom/chuanwen/jiayuektv/patch/AccessPatch;->showEnterButton(Landroid/app/Activity;)V
+'@
     $src.Replace('    invoke-virtual {v1, v2}, Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V','    invoke-static {v0, v1, v2}, Lcom/chuanwen/jiayuektv/patch/AccessPatch;->showFailure(Landroid/app/Activity;Landroid/widget/TextView;Ljava/lang/CharSequence;)V')
 }
 Rewrite 'C\n.smali' {

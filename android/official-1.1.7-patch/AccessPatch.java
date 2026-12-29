@@ -7,6 +7,7 @@ import android.graphics.drawable.Drawable;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.view.View;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -49,6 +50,7 @@ public final class AccessPatch {
     private static final class Form {
         final WeakReference<EditText> address;
         final WeakReference<EditText> password;
+        WeakReference<Button> enter = new WeakReference<>(null);
         volatile String pending = "";
         volatile String error = "";
 
@@ -120,12 +122,56 @@ public final class AccessPatch {
         forms.put(activity, new Form(address, password));
     }
 
+    public static void addEnterButton(Activity activity, Button connect) {
+        Form form = form(activity);
+        if (form == null || !(connect.getParent() instanceof LinearLayout)) return;
+        LinearLayout row = (LinearLayout) connect.getParent();
+        Button enter = new Button(connect.getContext());
+        enter.setId(View.generateViewId());
+        enter.setText("进入主界面");
+        enter.setAllCaps(false);
+        enter.setTextColor(connect.getTextColors());
+        enter.setTextSize(android.util.TypedValue.COMPLEX_UNIT_PX, connect.getTextSize());
+        Drawable background = connect.getBackground();
+        if (background != null && background.getConstantState() != null) {
+            enter.setBackground(background.getConstantState().newDrawable(activity.getResources()).mutate());
+        }
+        enter.setBackgroundTintList(connect.getBackgroundTintList());
+        enter.setPadding(connect.getPaddingLeft(), connect.getPaddingTop(),
+                connect.getPaddingRight(), connect.getPaddingBottom());
+        enter.setVisibility(View.GONE);
+        enter.setOnClickListener(v -> activity.finish());
+        LinearLayout.LayoutParams params = new LinearLayout.LayoutParams((LinearLayout.LayoutParams) connect.getLayoutParams());
+        params.width = LinearLayout.LayoutParams.WRAP_CONTENT;
+        params.weight = 0;
+        row.addView(enter, row.indexOfChild(connect) + 1, params);
+        enter.setNextFocusLeftId(connect.getId());
+        form.enter = new WeakReference<>(enter);
+        android.text.TextWatcher hideOnEdit = new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
+            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
+                enter.setVisibility(View.GONE);
+            }
+            @Override public void afterTextChanged(android.text.Editable text) {}
+        };
+        EditText address = form.address.get();
+        if (address != null) address.addTextChangedListener(hideOnEdit);
+    }
+
+    public static void showEnterButton(Activity activity) {
+        Form form = form(activity);
+        Button enter = form == null ? null : form.enter.get();
+        if (enter != null) enter.setVisibility(View.VISIBLE);
+    }
+
     public static String candidate(Activity activity, String legacyAddress) {
         Form form = form(activity);
         EditText original = form == null ? null : form.address.get();
         EditText password = form == null ? null : form.password.get();
         if (form != null) {
             form.error = "";
+            Button enter = form.enter.get();
+            if (enter != null) enter.setVisibility(View.GONE);
             form.pending = password == null ? "" : password.getText().toString();
         }
         if (original != null) {
