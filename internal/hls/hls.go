@@ -12,8 +12,10 @@ package hls
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -168,30 +170,53 @@ func probeCodecName(filepath, selector string) string {
 // 失败返回 -1。用于 h264 直拷贝前判断：若源开头没有及时的关键帧，
 // copy 切片会从中间关键帧处开始（表现为"从中间开始播放"），此时必须转码。
 func probeFirstKeyframeTime(filepath string) float64 {
-	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
+	// 读取视频包的关键帧标记，不启动解码器。JSON 避免 MPEG-TS 的附带数据
+	// 在 CSV 时间戳后追加逗号，导致可直接封装的视频被判定为需要重编码。
 	out, err := execCommand(ctx, binpath.Resolve("ffprobe"),
 		"-v", "error",
 		"-select_streams", "v:0",
-		"-skip_frame", "nokey",
-		"-show_entries", "frame=pts_time",
-		"-of", "csv=p=0",
-		"-read_intervals", "%+#1",
+		"-show_entries", "packet=pts_time,flags:format=start_time",
+		"-of", "json",
+		"-read_intervals", "%+#64",
 		filepath,
 	)
 	if err != nil {
 		return -1
 	}
-	line := strings.TrimSpace(strings.Split(string(out), "\n")[0])
-	if line == "" {
+	var result struct {
+		Packets []struct {
+			PTS   string `json:"pts_time"`
+			Flags string `json:"flags"`
+		} `json:"packets"`
+		Format struct {
+			Start string `json:"start_time"`
+		} `json:"format"`
+	}
+	if err := json.Unmarshal(out, &result); err != nil || len(result.Packets) == 0 {
 		return -1
 	}
-	f, err := strconv.ParseFloat(line, 64)
+	// MPEG-TS 等容器的时间轴可以从非零起点开始，应比较相对播放时间。
+	start, err := strconv.ParseFloat(result.Format.Start, 64)
 	if err != nil {
-		return -1
+		start, err = strconv.ParseFloat(result.Packets[0].PTS, 64)
+		if err != nil {
+			return -1
+		}
 	}
-	return f
+	for _, packet := range result.Packets {
+		if !strings.Contains(packet.Flags, "K") {
+			continue
+		}
+		pts, err := strconv.ParseFloat(packet.PTS, 64)
+		if err != nil {
+			return -1
+		}
+		return math.Max(0, pts-start)
+	}
+	return -1
 }
 
 // runFFmpegTimeout 单条 ffmpeg 命令的最长执行时间：超过视为进程僵死/源网络卡死，
@@ -497,7 +522,7 @@ func (h *HLS) buildVideoRendition(src, dir, songTag string, songID int64) error 
 			logger.Warn("TRANSCODE", fmt.Sprintf("%s 视频轨: h264 -c copy 仍失败，改为重新编码: %s", songTag, lastLine(err.Error())))
 		}
 	} else if safeVideoCodecs[codec] {
-		logger.Info("TRANSCODE", fmt.Sprintf("%s 视频轨: 源开头关键帧过晚(%.3fs>1s)，copy 会从中间起播，改为重新编码", songTag, firstKey))
+		logger.Info("TRANSCODE", fmt.Sprintf("%s 视频轨: 未确认播放起点有可用关键帧(%.3fs)，改为重新编码", songTag, firstKey))
 	}
 
 	// 硬编回退链（1.2.0）：VAAPI（Tier1 硬解硬编 / Tier2 软解硬编）→

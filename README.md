@@ -66,12 +66,13 @@
 ```yaml
 services:
   jiayue-ktv:
-    image: ccr.ccs.tencentyun.com/yanghaha/jiayuektv-go:v1
+    image: ccr.ccs.tencentyun.com/yanghaha/jiayuektv-go:v2
     restart: unless-stopped
     ports:
       - "8086:8080"
     environment:
       TZ: Asia/Shanghai
+      LANG: C.UTF-8
     volumes:
       - ./data:/data
       - ./mv:/mv/library

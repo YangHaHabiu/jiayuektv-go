@@ -39,6 +39,7 @@ WORKDIR /app
 COPY --from=builder /build/ktv-server .
 COPY web ./web
 
+ENV LANG=C.UTF-8
 ENV DATA_DIR=/data
 ENV MV_DIR=/mv
 ENV MV_NET_DIR=/mv-net

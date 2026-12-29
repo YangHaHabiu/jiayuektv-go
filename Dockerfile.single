@@ -28,6 +28,7 @@ COPY web ./web
 # Windows 上交叉编译的产物没有 Unix 执行位，COPY 会保留该权限，需显式添加。
 RUN chmod +x ./ktv-server
 
+ENV LANG=C.UTF-8
 ENV DATA_DIR=/data
 ENV MV_DIR=/mv
 ENV MV_NET_DIR=/mv-net
