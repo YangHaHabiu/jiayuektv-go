@@ -46,13 +46,16 @@
 
 ## Docker 部署
 
-以下配置适用于 Windows Docker Desktop（Linux 容器模式）、Linux、飞牛和其他支持 Docker Compose 的 NAS。在项目根目录把示例保存为 `compose.local.yaml`。配置会使用当前源码和 [Dockerfile](Dockerfile) 构建镜像。
+### 从腾讯云拉取镜像
+
+适用于 Windows Docker Desktop（Linux 容器模式）、Linux、飞牛等支持 Docker Compose 的 NAS。镜像同时支持 `linux/amd64` 和 `linux/arm64`，Docker 会自动选择当前设备的版本。 仓库支持匿名拉取。
+
+新建一个目录，把下方内容保存为 `compose.yaml`。运行时，数据库写入 `data/`，本地歌曲放到 `mv/`，歌手头像放到 `singer/`。
 
 ```yaml
 services:
   jiayue-ktv:
-    build: .
-    image: jiayuektv-fork:local
+    image: ccr.ccs.tencentyun.com/yanghaha/jiayuektv-go:2026.12.29
     restart: unless-stopped
     ports:
       - "8086:8080"
@@ -65,23 +68,32 @@ services:
       # - ./mv-net:/mv-net/library
 ```
 
+在 `compose.yaml` 所在目录打开终端，依次运行。NAS 的 Docker 管理界面也可以粘贴同一份 Compose 配置。
+
 ```sh
-docker compose -f compose.local.yaml up -d --build
-docker compose -f compose.local.yaml logs -f jiayue-ktv
+docker compose pull
+docker compose up -d
 ```
 
-本机打开 [http://localhost:8086/admin/](http://localhost:8086/admin/)，按上面的步骤设置密码、启用曲库并扫描。从电视、手机和平板访问时，把 `localhost` 换成服务器的局域网 IP。端口被占用时，修改 `8086:8080` 左侧的宿主机端口。
+本机打开 [http://localhost:8086/admin/](http://localhost:8086/admin/)，按[快速开始](#快速开始)设置管理员密码、启用曲库并扫描。从其他设备访问时，把 `localhost` 换成服务器的局域网 IP。`8086` 被占用时，修改 `8086:8080` 左侧的宿主机端口。
 
-- **已有部署**：沿用现有 Compose 项目及数据、曲库挂载路径，更新镜像后重建服务。备份和迁移时复制整个 `data/`。
-- **CPU 架构**：主 Dockerfile 可从源码构建 Linux amd64 和 arm64。飞牛和 ARM 设备使用同一份示例。
-- **硬件转码**：Linux 宿主机有可用的 VAAPI 渲染节点时，可以给服务加 `devices:`，并映射 `/dev/dri:/dev/dri`。基础示例走软件转码。
-- **设备套件**：飞牛 FPK、群晖 SPK、威联通 QPKG 等安装包可在[上游 Releases](https://github.com/chuanwen168/jiayuektv-go/releases)查看。群晖和威联通套件的真机兼容性沿用上游的测试范围。
+已有部署沿用现有 Compose 项目和数据挂载，备份 `data/` 后更新镜像地址并重建服务。Linux 宿主机有可用的 VAAPI 渲染节点时，可给服务添加 `devices:`，把 `/dev/dri` 映射到容器的 `/dev/dri`。
 
-已有预编译 Linux 服务端时，也可使用 [Dockerfile.single](Dockerfile.single)。用 `SERVER_BINARY` 指定构建上下文中的文件，相应二进制须与目标镜像架构一致。
+### 从源码构建
+
+克隆或下载本仓库源码，把上方 YAML 保存为 `compose.local.yaml`，与 [Dockerfile](Dockerfile) 放在同一目录。将示例的 `image: ...` 一行替换为 `build: .`，然后运行。
+
+```sh
+docker compose -f compose.local.yaml up -d --build
+```
+
+已有预编译 Linux 服务端时，也可使用 [Dockerfile.single](Dockerfile.single)。用 `SERVER_BINARY` 指定构建上下文中的文件，二进制须与目标镜像架构一致。
 
 ```sh
 docker build -f Dockerfile.single --build-arg SERVER_BINARY=build/ktv-server-linux-amd64 -t jiayuektv-fork:local .
 ```
+
+飞牛 FPK、群晖 SPK 和威联通 QPKG 等上游安装包仍可在[上游 Releases](https://github.com/chuanwen168/jiayuektv-go/releases)查看。
 
 ## 从源码编译
 
